@@ -8,7 +8,6 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
-import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -20,17 +19,25 @@ import android.widget.TextView
  * 1) Floating Shortcuts Sidebar / Popup Panel ([FloatingService])
  * 2) Screen Text Copy & Selection Toolbar ([InlineTextOverlayController])
  *
- * Includes Minimal White (strict default), 7 distinct icon-focused styles, and 6 legacy styles.
+ * Includes original Minimal White (strict default), Pure White, distinct shiny/3D/glowing
+ * icon-changing styles, and dynamic circular icon badge sizing.
  */
 object PanelIconStyleHelper {
 
     const val DEFAULT_STYLE = "Minimal White"
+    const val PREF_ICON_CIRCLE_SIZE = "icon_circle_size_dp"
+    const val MIN_ICON_CIRCLE_SIZE_DP = 24
+    const val MAX_ICON_CIRCLE_SIZE_DP = 46
+    const val DEFAULT_ICON_CIRCLE_SIZE_DP = 32
 
     val ICON_STYLES = listOf(
         "Minimal White",
-        "Glossy Shine Icons",
+        "Pure White",
+        "Prism 3D Bevel",
+        "Chrome Gloss Circle",
+        "3D Ceramic Pop",
+        "Solar Neon Ring",
         "Neon Glow Icons",
-        "3D Glass Icons",
         "Duo-Tone Vibrant",
         "Bold Sharp Outline",
         "Liquid Chrome / Metallic",
@@ -39,10 +46,7 @@ object PanelIconStyleHelper {
 
     val LEGACY_STYLES = listOf(
         "Neo Glow",
-        "Quick Settings",
         "Liquid Glass",
-        "Neon Cyber",
-        "Minimal Floating Pill",
         "Cyber Outline"
     )
 
@@ -54,29 +58,44 @@ object PanelIconStyleHelper {
         return if (!raw.isNullOrBlank() && ALL_STYLES.contains(raw)) raw else DEFAULT_STYLE
     }
 
-    fun isLightPanelStyle(style: String): Boolean = style == "Minimal White"
+    fun getIconCircleSizeDp(context: Context): Int {
+        val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(PREF_ICON_CIRCLE_SIZE, DEFAULT_ICON_CIRCLE_SIZE_DP)
+            .coerceIn(MIN_ICON_CIRCLE_SIZE_DP, MAX_ICON_CIRCLE_SIZE_DP)
+    }
+
+    fun isLightPanelStyle(style: String): Boolean =
+        style == "Minimal White" || style == "Pure White" || style == "3D Ceramic Pop"
 
     fun getDarkAdaptiveColor(accentColor: Int): Int {
         val hsv = FloatArray(3)
         Color.colorToHSV(accentColor, hsv)
-        // Produce a rich, crisp dark ink matching the accent hue so Minimal White icons stay sharp & readable
         hsv[1] = (hsv[1] * 0.85f).coerceIn(0.25f, 0.90f)
         hsv[2] = 0.24f
         return Color.HSVToColor(255, hsv)
     }
 
+    fun getRichLightInkColor(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        if (hsv[2] > 0.78f) hsv[2] = 0.62f
+        if (hsv[1] < 0.35f) hsv[1] = 0.55f
+        return Color.HSVToColor(255, hsv)
+    }
+
     fun getPreviewSwatchColor(style: String, accentColor: Int): Int = when (style) {
         "Minimal White" -> Color.WHITE
-        "Glossy Shine Icons" -> Color.parseColor("#38BDF8")
+        "Pure White" -> Color.parseColor("#E2E8F0")
+        "Prism 3D Bevel" -> Color.parseColor("#38BDF8")
+        "Chrome Gloss Circle" -> Color.parseColor("#CBD5E1")
+        "3D Ceramic Pop" -> Color.parseColor("#F1F5F9")
+        "Solar Neon Ring" -> Color.parseColor("#F59E0B")
         "Neon Glow Icons" -> Color.parseColor("#22D3EE")
-        "3D Glass Icons" -> Color.parseColor("#E2E8F0")
         "Duo-Tone Vibrant" -> Color.parseColor("#A855F7")
         "Bold Sharp Outline" -> Color.parseColor("#F8FAFC")
         "Liquid Chrome / Metallic" -> Color.parseColor("#93C5FD")
         "Soft Pastel Pill" -> Color.parseColor("#C4B5FD")
-        "Quick Settings" -> Color.parseColor("#38BDF8")
         "Liquid Glass" -> Color.parseColor("#E2E8F0")
-        "Minimal Floating Pill" -> Color.parseColor("#A5B4FC")
         else -> accentColor
     }
 
@@ -86,39 +105,56 @@ object PanelIconStyleHelper {
         density: Float,
         cornerRadiusDp: Float = 16f
     ): GradientDrawable {
-        val r = Color.red(accentColor)
-        val g = Color.green(accentColor)
-        val b = Color.blue(accentColor)
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             when (style) {
                 "Minimal White" -> {
-                    setColor(Color.parseColor("#FAFFFFFF"))
+                    setColor(Color.parseColor("#F5FFFFFF"))
                     cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
                     setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#CBD5E1"))
                 }
-                "Glossy Shine Icons" -> {
+                "Pure White" -> {
+                    setColor(Color.parseColor("#FFFFFFFF"))
+                    cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
+                    setStroke((1.4f * density).toInt().coerceAtLeast(1), Color.parseColor("#94A3B8"))
+                }
+                "Prism 3D Bevel" -> {
                     orientation = GradientDrawable.Orientation.TOP_BOTTOM
                     colors = intArrayOf(
-                        Color.parseColor("#F21A263D"),
-                        Color.parseColor("#F50B111E")
+                        Color.parseColor("#F51E293B"),
+                        Color.parseColor("#F50B1120")
                     )
-                    cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
-                    setStroke((1.4f * density).toInt().coerceAtLeast(1), Color.argb(140, 255, 255, 255))
+                    cornerRadius = cornerRadiusDp.coerceAtLeast(16f) * density
+                    setStroke((1.8f * density).toInt().coerceAtLeast(1), accentColor)
+                }
+                "Chrome Gloss Circle" -> {
+                    orientation = GradientDrawable.Orientation.TL_BR
+                    colors = intArrayOf(
+                        Color.parseColor("#F4263244"),
+                        Color.parseColor("#F4131A26"),
+                        Color.parseColor("#F42C3B52")
+                    )
+                    cornerRadius = cornerRadiusDp.coerceAtLeast(22f) * density
+                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#E2E8F0"))
+                }
+                "3D Ceramic Pop" -> {
+                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                    colors = intArrayOf(
+                        Color.parseColor("#F7F8FAFC"),
+                        Color.parseColor("#F7E2E8F0")
+                    )
+                    cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
+                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#94A3B8"))
+                }
+                "Solar Neon Ring" -> {
+                    setColor(Color.parseColor("#F5090D18"))
+                    cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
+                    setStroke((2.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#F59E0B"))
                 }
                 "Neon Glow Icons" -> {
                     setColor(Color.parseColor("#F5070B18"))
                     cornerRadius = 14f * density
                     setStroke((2.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#22D3EE"))
-                }
-                "3D Glass Icons" -> {
-                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
-                    colors = intArrayOf(
-                        Color.parseColor("#DF1F2E46"),
-                        Color.parseColor("#D40F172A")
-                    )
-                    cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.argb(150, 226, 232, 240))
                 }
                 "Duo-Tone Vibrant" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
@@ -149,25 +185,10 @@ object PanelIconStyleHelper {
                     cornerRadius = cornerRadiusDp.coerceAtLeast(24f) * density
                     setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#C4B5FD"))
                 }
-                "Quick Settings" -> {
-                    setColor(Color.parseColor("#EB1C2536"))
-                    cornerRadius = 24f * density
-                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.argb(95, r, g, b))
-                }
                 "Liquid Glass" -> {
                     setColor(Color.parseColor("#CC0E1A2B"))
                     cornerRadius = 26f * density
                     setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.argb(125, 255, 255, 255))
-                }
-                "Neon Cyber" -> {
-                    setColor(Color.parseColor("#F5070B14"))
-                    cornerRadius = 10f * density
-                    setStroke((2.5f * density).toInt().coerceAtLeast(1), accentColor)
-                }
-                "Minimal Floating Pill" -> {
-                    setColor(Color.parseColor("#F0121822"))
-                    cornerRadius = 28f * density
-                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(72, 148, 163, 184))
                 }
                 "Cyber Outline" -> {
                     setColor(Color.parseColor("#F20F172A"))
@@ -191,19 +212,31 @@ object PanelIconStyleHelper {
         defaultTint: Int = Color.WHITE
     ): Int {
         if (isEmpty) return Color.parseColor("#64748B")
-        if (isHighlighted && style == "Minimal White") {
+        if (isHighlighted && (style == "Minimal White" || style == "Pure White" || style == "3D Ceramic Pop")) {
             return if (isColorLight(accentColor)) Color.parseColor("#0F172A") else Color.WHITE
         }
         return when (style) {
-            "Minimal White" -> getDarkAdaptiveColor(accentColor)
-            "Glossy Shine Icons" -> Color.WHITE
+            // Original Minimal White preserves colorful vibrant accent/action icon tints on crisp white tiles
+            "Minimal White" -> {
+                val chosen = if (defaultTint != Color.WHITE && defaultTint != Color.parseColor("#F8FAFC")) {
+                    defaultTint
+                } else {
+                    accentColor
+                }
+                getRichLightInkColor(chosen)
+            }
+            // Renamed Pure White keeps deep monochrome ink across all icons
+            "Pure White" -> getDarkAdaptiveColor(accentColor)
+            "Prism 3D Bevel" -> Color.WHITE
+            "Chrome Gloss Circle" -> Color.parseColor("#F8FAFC")
+            "3D Ceramic Pop" -> getDarkAdaptiveColor(accentColor)
+            "Solar Neon Ring" -> Color.parseColor("#FDE68A")
             "Neon Glow Icons" -> Color.parseColor("#22D3EE")
-            "3D Glass Icons" -> Color.parseColor("#F8FAFC")
             "Duo-Tone Vibrant" -> if (defaultTint == Color.WHITE || defaultTint == Color.parseColor("#F8FAFC")) accentColor else defaultTint
             "Bold Sharp Outline" -> Color.WHITE
             "Liquid Chrome / Metallic" -> Color.parseColor("#E0F2FE")
             "Soft Pastel Pill" -> Color.parseColor("#EDE9FE")
-            "Liquid Glass", "Quick Settings" -> Color.WHITE
+            "Liquid Glass" -> Color.WHITE
             else -> if (defaultTint != Color.WHITE) defaultTint else accentColor
         }
     }
@@ -219,16 +252,35 @@ object PanelIconStyleHelper {
         density: Float,
         isEmpty: Boolean = false,
         isHighlighted: Boolean = false,
-        cornerRadiusDp: Float = 14f
+        cornerRadiusDp: Float = 14f,
+        isCircularRing: Boolean = false
     ): Drawable {
         val r = Color.red(accentColor)
         val g = Color.green(accentColor)
         val b = Color.blue(accentColor)
 
+        fun applyBadgeGeometry(gd: GradientDrawable, radiusDp: Float = cornerRadiusDp) {
+            if (isCircularRing) {
+                gd.shape = GradientDrawable.OVAL
+            } else {
+                gd.shape = GradientDrawable.RECTANGLE
+                gd.cornerRadius = radiusDp * density
+            }
+        }
+
         val baseDrawable: Drawable = when (style) {
             "Minimal White" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = cornerRadiusDp * density
+                applyBadgeGeometry(this)
+                if (isHighlighted) {
+                    setColor(accentColor)
+                    setStroke((1.1f * density).toInt().coerceAtLeast(1), getDarkAdaptiveColor(accentColor))
+                } else {
+                    setColor(if (isEmpty) Color.parseColor("#F1F5F9") else Color.argb(28, r, g, b))
+                    setStroke((1.0f * density).toInt().coerceAtLeast(1), Color.argb(if (isEmpty) 80 else 120, r, g, b))
+                }
+            }
+            "Pure White" -> GradientDrawable().apply {
+                applyBadgeGeometry(this)
                 if (isHighlighted) {
                     setColor(accentColor)
                     setStroke((1f * density).toInt().coerceAtLeast(1), getDarkAdaptiveColor(accentColor))
@@ -237,41 +289,102 @@ object PanelIconStyleHelper {
                     setStroke((1.1f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#E2E8F0") else Color.parseColor("#CBD5E1"))
                 }
             }
-            "Glossy Shine Icons" -> {
-                val base = GradientDrawable(
+            "Prism 3D Bevel" -> {
+                val shadowLayer = GradientDrawable().apply {
+                    applyBadgeGeometry(this, 10f)
+                    setColor(Color.parseColor("#FF090F1D"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(120, r, g, b))
+                }
+                val topFace = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(
-                        if (isHighlighted) accentColor else Color.argb(120, r, g, b),
-                        if (isEmpty) Color.parseColor("#1E293B") else Color.parseColor("#E6162238")
+                        if (isHighlighted) accentColor else Color.argb(215, (r + 45).coerceAtMost(255), (g + 45).coerceAtMost(255), (b + 45).coerceAtMost(255)),
+                        if (isEmpty) Color.parseColor("#1E293B") else Color.parseColor("#FF16233B")
                     )
                 ).apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = cornerRadiusDp * density
-                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.argb(150, 255, 255, 255))
+                    applyBadgeGeometry(this, 10f)
+                    setStroke((1.1f * density).toInt().coerceAtLeast(1), Color.argb(180, 255, 255, 255))
                 }
-                val sheen = GradientDrawable(
+                val bottomDepth = (2.5f * density).toInt().coerceAtLeast(2)
+                LayerDrawable(arrayOf(shadowLayer, topFace)).apply {
+                    setLayerInset(1, 0, 0, 0, bottomDepth)
+                }
+            }
+            "Chrome Gloss Circle" -> {
+                val metallicBase = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(
+                        Color.parseColor("#FF94A3B8"),
+                        Color.parseColor("#FF1E293B"),
+                        Color.parseColor("#FF64748B"),
+                        Color.parseColor("#FF0F172A")
+                    )
+                ).apply {
+                    shape = if (isCircularRing) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                    if (!isCircularRing) cornerRadius = 22f * density
+                    setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#F1F5F9"))
+                }
+                val glossSheen = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(
-                        Color.argb(96, 255, 255, 255),
-                        Color.argb(10, 255, 255, 255),
+                        Color.argb(if (isHighlighted) 170 else 130, 255, 255, 255),
+                        Color.argb(16, 255, 255, 255),
                         Color.TRANSPARENT
                     )
                 ).apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = cornerRadiusDp * density
+                    shape = if (isCircularRing) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                    if (!isCircularRing) cornerRadius = 22f * density
                 }
-                LayerDrawable(arrayOf(base, sheen))
+                LayerDrawable(arrayOf(metallicBase, glossSheen)).apply {
+                    val pad = (1.5f * density).toInt().coerceAtLeast(1)
+                    setLayerInset(1, pad, pad, pad, pad * 2)
+                }
+            }
+            "3D Ceramic Pop" -> {
+                val rimShadow = GradientDrawable().apply {
+                    applyBadgeGeometry(this, 18f)
+                    setColor(Color.parseColor("#94A3B8"))
+                }
+                val pillowTop = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(
+                        if (isHighlighted) accentColor else Color.parseColor("#FFFFFFFF"),
+                        if (isEmpty) Color.parseColor("#E2E8F0") else Color.parseColor("#FFE2E8F0")
+                    )
+                ).apply {
+                    applyBadgeGeometry(this, 18f)
+                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.WHITE)
+                }
+                LayerDrawable(arrayOf(rimShadow, pillowTop)).apply {
+                    setLayerInset(1, 0, 0, 0, (2f * density).toInt().coerceAtLeast(1))
+                }
+            }
+            "Solar Neon Ring" -> {
+                val outerHalo = GradientDrawable().apply {
+                    shape = if (isCircularRing) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                    if (!isCircularRing) cornerRadius = (cornerRadiusDp + 2f) * density
+                    setColor(Color.argb(if (isHighlighted) 96 else 44, 245, 158, 11))
+                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#FBBF24"))
+                }
+                val innerCore = GradientDrawable().apply {
+                    shape = if (isCircularRing) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                    if (!isCircularRing) cornerRadius = cornerRadiusDp * density
+                    setColor(Color.parseColor("#F20F172A"))
+                    setStroke((1.4f * density).toInt().coerceAtLeast(1), Color.parseColor("#22D3EE"))
+                }
+                val insetPx = (2f * density).toInt().coerceAtLeast(1)
+                LayerDrawable(arrayOf(outerHalo, innerCore)).apply {
+                    setLayerInset(1, insetPx, insetPx, insetPx, insetPx)
+                }
             }
             "Neon Glow Icons" -> {
                 val aura = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = (cornerRadiusDp + 2f) * density
+                    applyBadgeGeometry(this, cornerRadiusDp + 2f)
                     setColor(Color.argb(if (isHighlighted) 90 else 44, 34, 211, 238))
                     setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.argb(130, 168, 85, 247))
                 }
                 val core = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = cornerRadiusDp * density
+                    applyBadgeGeometry(this, cornerRadiusDp)
                     setColor(Color.parseColor("#EB090F20"))
                     setStroke((1.5f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#334155") else Color.parseColor("#22D3EE"))
                 }
@@ -280,43 +393,23 @@ object PanelIconStyleHelper {
                     setLayerInset(1, insetPx, insetPx, insetPx, insetPx)
                 }
             }
-            "3D Glass Icons" -> {
-                val outer = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(
-                        Color.argb(if (isHighlighted) 170 else 92, 226, 232, 240),
-                        Color.argb(54, 15, 23, 42)
-                    )
-                ).apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 18f * density
-                    setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.argb(165, 255, 255, 255))
-                }
-                val innerHighlight = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 16f * density
-                    setColor(if (isHighlighted) Color.argb(120, r, g, b) else Color.argb(40, 255, 255, 255))
-                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(90, 255, 255, 255))
-                }
-                val insetPx = (1.5f * density).toInt().coerceAtLeast(1)
-                LayerDrawable(arrayOf(outer, innerHighlight)).apply {
-                    setLayerInset(1, insetPx, insetPx, insetPx, (2.5f * density).toInt().coerceAtLeast(1))
-                }
-            }
             "Duo-Tone Vibrant" -> GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
-                    if (isHighlighted) accentColor else Color.argb(110, r, g, b),
-                    Color.argb(110, 168, 85, 247)
+                    if (isHighlighted) accentColor else Color.argb(125, r, g, b),
+                    Color.argb(125, 168, 85, 247)
                 )
             ).apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = cornerRadiusDp * density
+                applyBadgeGeometry(this)
                 setStroke((1.4f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#334155") else accentColor)
             }
             "Bold Sharp Outline" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 5f * density
+                if (isCircularRing) {
+                    shape = GradientDrawable.OVAL
+                } else {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 5f * density
+                }
                 setColor(if (isHighlighted) Color.argb(220, r, g, b) else Color.parseColor("#EE0B101B"))
                 setStroke((2.2f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#475569") else Color.parseColor("#F8FAFC"))
             }
@@ -330,8 +423,7 @@ object PanelIconStyleHelper {
                         Color.parseColor("#E61E293B")
                     )
                 ).apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = cornerRadiusDp * density
+                    applyBadgeGeometry(this)
                     setStroke((1.5f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#475569") else Color.parseColor("#93C5FD"))
                 }
                 val rim = GradientDrawable(
@@ -341,8 +433,7 @@ object PanelIconStyleHelper {
                         Color.TRANSPARENT
                     )
                 ).apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = cornerRadiusDp * density
+                    applyBadgeGeometry(this)
                 }
                 LayerDrawable(arrayOf(chrome, rim))
             }
@@ -353,45 +444,23 @@ object PanelIconStyleHelper {
                     Color.parseColor("#CC3B2E58")
                 )
             ).apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 22f * density
+                applyBadgeGeometry(this, 22f)
                 setStroke((1.3f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#475569") else Color.parseColor("#DDD6FE"))
             }
-            "Quick Settings" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 14f * density
-                setColor(if (isEmpty) Color.parseColor("#241E293B") else Color.argb(if (isHighlighted) 170 else 56, r, g, b))
-                setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(if (isEmpty) 40 else 95, r, g, b))
-            }
             "Liquid Glass" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 18f * density
+                applyBadgeGeometry(this, 18f)
                 setColor(Color.argb(if (isEmpty) 22 else if (isHighlighted) 120 else 46, 255, 255, 255))
                 setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(if (isEmpty) 50 else 115, 255, 255, 255))
             }
-            "Neon Cyber" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 9f * density
-                setColor(if (isHighlighted) Color.argb(90, r, g, b) else Color.parseColor("#D90A101F"))
-                setStroke((1.4f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#334155") else accentColor)
-            }
-            "Minimal Floating Pill" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24f * density
-                setColor(if (isHighlighted) accentColor else Color.argb(if (isEmpty) 36 else 92, 30, 41, 59))
-                setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(if (isEmpty) 35 else 68, 255, 255, 255))
-            }
             "Cyber Outline" -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
+                applyBadgeGeometry(this, 12f)
                 setColor(if (isHighlighted) Color.argb(72, r, g, b) else Color.TRANSPARENT)
                 setStroke((1.5f * density).toInt().coerceAtLeast(1), if (isEmpty) Color.parseColor("#334155") else accentColor)
             }
             else -> GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = cornerRadiusDp * density
-                setColor(if (isHighlighted) accentColor else Color.argb(32, r, g, b))
-                setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(72, r, g, b))
+                applyBadgeGeometry(this)
+                setColor(if (isHighlighted) accentColor else Color.argb(38, r, g, b))
+                setStroke((1.1f * density).toInt().coerceAtLeast(1), Color.argb(85, r, g, b))
             }
         }
 
@@ -410,12 +479,15 @@ object PanelIconStyleHelper {
         isCopyAction: Boolean
     ) {
         val actionDefaultTint = when (action) {
-            SelectionToolbarHelper.ToolbarAction.SAVE_IMAGE -> Color.parseColor("#34D399")
-            SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> Color.parseColor("#38BDF8")
+            SelectionToolbarHelper.ToolbarAction.SAVE_IMAGE -> Color.parseColor("#10B981")
+            SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> Color.parseColor("#0EA5E9")
             SelectionToolbarHelper.ToolbarAction.GOOGLE_AI_MODE -> accentColor
-            SelectionToolbarHelper.ToolbarAction.FLOATING_BROWSER -> Color.parseColor("#60A5FA")
-            SelectionToolbarHelper.ToolbarAction.CHATGPT -> Color.parseColor("#10B981")
-            SelectionToolbarHelper.ToolbarAction.FULL_SCREEN_TRANSLATE -> Color.parseColor("#FBBF24")
+            SelectionToolbarHelper.ToolbarAction.FLOATING_BROWSER -> Color.parseColor("#3B82F6")
+            SelectionToolbarHelper.ToolbarAction.CHATGPT -> Color.parseColor("#059669")
+            SelectionToolbarHelper.ToolbarAction.FULL_SCREEN_TRANSLATE -> Color.parseColor("#F59E0B")
+            SelectionToolbarHelper.ToolbarAction.SEARCH -> Color.parseColor("#6366F1")
+            SelectionToolbarHelper.ToolbarAction.SPEAK -> Color.parseColor("#EC4899")
+            SelectionToolbarHelper.ToolbarAction.TRANSLATE -> Color.parseColor("#06B6D4")
             else -> Color.parseColor("#F8FAFC")
         }
         val effectiveTint = if (isCopyAction) {
@@ -430,7 +502,8 @@ object PanelIconStyleHelper {
             density = density,
             isEmpty = false,
             isHighlighted = isCopyAction,
-            cornerRadiusDp = 16f
+            cornerRadiusDp = 16f,
+            isCircularRing = true
         )
     }
 
@@ -510,7 +583,8 @@ object PanelIconStyleHelper {
                 density = density,
                 isEmpty = false,
                 isHighlighted = false,
-                cornerRadiusDp = 12f
+                cornerRadiusDp = 12f,
+                isCircularRing = true
             )
         }
     }

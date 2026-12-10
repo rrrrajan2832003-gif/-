@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * All-in-One Floating Media Player & File Manager:
@@ -81,6 +82,30 @@ object FloatingMediaFilesHelper {
     )
 
     private const val PREF_SAF_TREES = "media_saf_folder_uris"
+
+    private val folderCache = ConcurrentHashMap<MediaFolderCategory, List<MediaItem>>()
+    private val folderPreloadScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    fun getCachedFolderItems(category: MediaFolderCategory): List<MediaItem>? = folderCache[category]
+
+    fun preloadFoldersNow(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        MediaFolderCategory.values().forEach { cat ->
+            runCatching {
+                folderCache[cat] = listFilesForFolder(appCtx, cat)
+            }
+        }
+    }
+
+    fun preloadFoldersAsync(
+        context: Context,
+        scope: CoroutineScope = folderPreloadScope
+    ) {
+        val appCtx = context.applicationContext ?: context
+        scope.launch(Dispatchers.IO) {
+            preloadFoldersNow(appCtx)
+        }
+    }
 
     private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
     private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "3gp", "mov", "avi")
@@ -185,11 +210,13 @@ object FloatingMediaFilesHelper {
             }
         }
 
-        return items.sortedWith(
+        val sorted = items.sortedWith(
             compareByDescending<MediaItem> { it.dateAddedSec }
                 .thenBy { it.fileType.ordinal }
                 .thenBy { it.displayName.lowercase(Locale.ROOT) }
         )
+        folderCache[category] = sorted
+        return sorted
     }
 
     private fun guessMimeForType(type: MediaFileType, name: String): String {
@@ -257,7 +284,9 @@ object FloatingMediaFilesHelper {
 
                     while (cursor.moveToNext()) {
                         val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
-                        val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                        val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val name = rawName.ifBlank { rawPath.substringAfterLast('/') }
                         if (name.isBlank()) continue
                         val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                         val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
@@ -1007,9 +1036,23 @@ object FloatingMediaFilesHelper {
             docViewerView.addView(docScroll)
 
             fun stopVideoAudioCompletely() {
+                runCatching { videoView.setOnPreparedListener(null) }
+                runCatching { videoView.pause() }
                 runCatching { videoView.stopPlayback() }
+                runCatching { activeVideoPlayer?.setVolume(0f, 0f) }
+                runCatching {
+                    if (activeVideoPlayer?.isPlaying == true) {
+                        activeVideoPlayer?.stop()
+                    }
+                }
                 runCatching { activeVideoPlayer?.release() }
                 activeVideoPlayer = null
+            }
+
+            managed.onMinimizeChanged = { minimized ->
+                if (minimized) {
+                    stopVideoAudioCompletely()
+                }
             }
 
             fun showMode(target: View) {
@@ -1118,6 +1161,14 @@ object FloatingMediaFilesHelper {
                         btnVideoMute.text = "🔊 Sound"
                         btnVideoPlayPause.text = "⏸ Pause"
                         videoView.setOnPreparedListener { mp ->
+                            if (isReleased || managed.isMinimized || videoPlayerView.visibility != View.VISIBLE) {
+                                runCatching {
+                                    mp.stop()
+                                    mp.release()
+                                }
+                                activeVideoPlayer = null
+                                return@setOnPreparedListener
+                            }
                             activeVideoPlayer = mp
                             mp.isLooping = false
                             videoSeekBar.max = mp.duration.coerceAtLeast(1)
@@ -1412,33 +1463,45 @@ object FloatingMediaFilesHelper {
             fileListRecycler.adapter = mediaFileAdapter
 
             renderFolderView = {
-                btnGrantMediaPerm.visibility = if (MediaPermissionActivity.hasAllMediaPermissions(context)) {
-                    View.GONE
-                } else {
-                    View.VISIBLE
-                }
+                val hasPerm = MediaPermissionActivity.hasAllMediaPermissions(context)
+                btnGrantMediaPerm.visibility = if (hasPerm) View.GONE else View.VISIBLE
                 val seq = ++folderLoadSeq
                 val activeCat = currentCategory
-                mediaScope.launch {
-                    val queried = withContext(Dispatchers.IO) {
-                        listFilesForFolder(context, activeCat)
+                val cached = folderCache[activeCat]
+                if (cached != null) {
+                    currentFolderItems = cached
+                    mediaFileAdapter.submitList(currentFolderItems)
+                    if (currentFolderItems.isEmpty()) {
+                        fileListRecycler.visibility = View.GONE
+                        emptyCard.visibility = View.VISIBLE
+                        tvEmptyState.text = "No accessible files listed in ${activeCat.label}. Grant media permission or open via SAF:"
+                    } else {
+                        emptyCard.visibility = View.GONE
+                        fileListRecycler.visibility = View.VISIBLE
                     }
-                    withContext(Dispatchers.Main) {
-                        if (isReleased || seq != folderLoadSeq) return@withContext
-                        btnGrantMediaPerm.visibility = if (MediaPermissionActivity.hasAllMediaPermissions(context)) {
-                            View.GONE
-                        } else {
-                            View.VISIBLE
+                }
+                if (cached == null || cached.isEmpty()) {
+                    mediaScope.launch {
+                        val queried = withContext(Dispatchers.IO) {
+                            listFilesForFolder(context, activeCat)
                         }
-                        currentFolderItems = queried
-                        mediaFileAdapter.submitList(currentFolderItems)
-                        if (currentFolderItems.isEmpty()) {
-                            fileListRecycler.visibility = View.GONE
-                            emptyCard.visibility = View.VISIBLE
-                            tvEmptyState.text = "No accessible files listed in ${activeCat.label}. Grant media permission or open via SAF:"
-                        } else {
-                            emptyCard.visibility = View.GONE
-                            fileListRecycler.visibility = View.VISIBLE
+                        withContext(Dispatchers.Main) {
+                            if (isReleased || seq != folderLoadSeq) return@withContext
+                            btnGrantMediaPerm.visibility = if (MediaPermissionActivity.hasAllMediaPermissions(context)) {
+                                View.GONE
+                            } else {
+                                View.VISIBLE
+                            }
+                            currentFolderItems = queried
+                            mediaFileAdapter.submitList(currentFolderItems)
+                            if (currentFolderItems.isEmpty()) {
+                                fileListRecycler.visibility = View.GONE
+                                emptyCard.visibility = View.VISIBLE
+                                tvEmptyState.text = "No accessible files listed in ${activeCat.label}. Grant media permission or open via SAF:"
+                            } else {
+                                emptyCard.visibility = View.GONE
+                                fileListRecycler.visibility = View.VISIBLE
+                            }
                         }
                     }
                 }
@@ -1580,8 +1643,7 @@ object FloatingMediaFilesHelper {
                 mainHandler.removeCallbacks(ticker)
                 ViewerPickerActivity.pendingCallback = null
                 ViewerPickerActivity.pendingFolderCallback = null
-                runCatching { videoView.stopPlayback() }
-                runCatching { activeVideoPlayer?.release() }
+                stopVideoAudioCompletely()
                 runCatching {
                     mediaPlayer?.stop()
                     mediaPlayer?.release()

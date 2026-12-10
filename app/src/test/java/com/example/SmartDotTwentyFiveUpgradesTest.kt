@@ -441,7 +441,7 @@ class SmartDotTwentyFiveUpgradesTest {
             ).apply { isAccessible = true }
 
             val panel = LinearLayout(appContext)
-            listOf("Quick Settings", "Liquid Glass", "Neon Cyber", "Minimal Floating Pill").forEach { style ->
+            listOf("Pure White", "Prism 3D Bevel", "Chrome Gloss Circle", "Solar Neon Ring", "Liquid Glass").forEach { style ->
                 prefs.edit().putString("icon_pack", style).commit()
                 service.refreshInMemoryCaches()
                 applyPanelMethod.invoke(service, panel, style, Color.CYAN, 2.0f)

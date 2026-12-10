@@ -13,10 +13,15 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.MediaScannerConnection
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import java.nio.ByteBuffer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -807,9 +812,18 @@ object FloatingAudioRecorder {
                     0
                 }
                 val activeMic = micHandle
-                val micTargetShorts = if (activeMic != null) FRAME_SAMPLES * activeMic.channelCount else 0
+                val micTargetShorts = if (activeMic != null) {
+                    if (sysRecord != null && sysRead > 0) {
+                        (sysRead / CHANNELS) * activeMic.channelCount
+                    } else {
+                        FRAME_SAMPLES * activeMic.channelCount
+                    }
+                } else {
+                    0
+                }
                 val micRead = if (activeMic != null && micTargetShorts > 0) {
-                    activeMic.record.read(micBuf, 0, micTargetShorts, AudioRecord.READ_BLOCKING).coerceAtLeast(0)
+                    val readMode = if (sysRecord != null) AudioRecord.READ_NON_BLOCKING else AudioRecord.READ_BLOCKING
+                    activeMic.record.read(micBuf, 0, micTargetShorts.coerceAtMost(micBuf.size), readMode).coerceAtLeast(0)
                 } else {
                     0
                 }
@@ -861,6 +875,128 @@ object FloatingAudioRecorder {
             runCatching { micHandle?.record?.release() }
             runCatching { pcmStream?.flush() }
             runCatching { pcmStream?.close() }
+        }
+    }
+
+    /**
+     * Stage 2: Converts a clean 44.1 kHz Stereo 16-bit LE `.pcm` file into a 192 kbps 44.1 kHz Stereo `.mp3`
+     * by feeding interleaved stereo ShortArray frames and flushing via finish(). Applies smooth soft-knee
+     * limiting whenever [gain] > 1.0f.
+     */
+    /**
+     * Converts raw 44.1 kHz Stereo 16-bit LE PCM to clean hardware AAC inside an `.m4a` MP4 container
+     * via [MediaCodec] + [MediaMuxer], completely eliminating choppy/robotic encoding artifacts.
+     */
+    internal fun convertPcmFileToAacM4a(
+        pcmFile: File,
+        m4aFile: File,
+        sampleRate: Int = PREFERRED_SAMPLE_RATE,
+        bitrateKbps: Int = BITRATE_KBPS,
+        channels: Int = CHANNELS,
+        gain: Float = 1.0f
+    ): Boolean {
+        if (!pcmFile.exists() || pcmFile.length() <= 0L) return false
+        var codec: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        return try {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, PCM_BUFFER_BYTES)
+            }
+            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also {
+                it.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                it.start()
+            }
+            muxer = MediaMuxer(m4aFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            val bytesPerSampleFrame = channels * 2
+            val chunkBytes = 4096 * bytesPerSampleFrame
+            val rawReadBuf = ByteArray(chunkBytes)
+            val applySoftKnee = gain > 1.0f
+            var inputDone = false
+            var outputDone = false
+            var trackIndex = -1
+            var totalSamplesFed = 0L
+
+            BufferedInputStream(FileInputStream(pcmFile), PCM_BUFFER_BYTES).use { input ->
+                while (!outputDone) {
+                    if (!inputDone) {
+                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        if (inIdx >= 0) {
+                            val inBuf: ByteBuffer? = codec.getInputBuffer(inIdx)
+                            inBuf?.clear()
+                            val maxRead = minOf(rawReadBuf.size, inBuf?.capacity() ?: rawReadBuf.size)
+                            val read = input.read(rawReadBuf, 0, maxRead)
+                            if (read <= 0) {
+                                val eosPts = (totalSamplesFed * 1_000_000L) / sampleRate
+                                codec.queueInputBuffer(inIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                if (gain != 1.0f) {
+                                    val shorts = read / 2
+                                    for (i in 0 until shorts) {
+                                        val lo = rawReadBuf[i * 2].toInt() and 0xFF
+                                        val hi = rawReadBuf[i * 2 + 1].toInt()
+                                        val rawSample = ((hi shl 8) or lo).toShort()
+                                        val normalized = (rawSample.toFloat() / 32768.0f) * gain
+                                        val limited = AudioGainMixer.softClipNormalized(normalized, applySoftKnee = applySoftKnee)
+                                        val clamped = (limited * 32767.0f).roundToInt().coerceIn(-32768, 32767)
+                                        rawReadBuf[i * 2] = (clamped and 0xFF).toByte()
+                                        rawReadBuf[i * 2 + 1] = ((clamped ushr 8) and 0xFF).toByte()
+                                    }
+                                }
+                                inBuf?.put(rawReadBuf, 0, read)
+                                val ptsUs = (totalSamplesFed * 1_000_000L) / sampleRate
+                                totalSamplesFed += (read / bytesPerSampleFrame).toLong()
+                                codec.queueInputBuffer(inIdx, 0, read, ptsUs, 0)
+                            }
+                        }
+                    }
+
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    when {
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (!muxerStarted) {
+                                trackIndex = muxer.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
+                        }
+                        outIdx >= 0 -> {
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            if (outBuf != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
+                                if (!muxerStarted) {
+                                    trackIndex = muxer.addTrack(codec.outputFormat)
+                                    muxer.start()
+                                    muxerStarted = true
+                                }
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputDone = true
+                            }
+                        }
+                    }
+                }
+            }
+            m4aFile.exists() && m4aFile.length() > 0L
+        } catch (e: Exception) {
+            Log.w("FloatingAudioRecorder", "Hardware AAC encoding unavailable or failed", e)
+            false
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            if (muxerStarted) {
+                runCatching { muxer?.stop() }
+            }
+            runCatching { muxer?.release() }
         }
     }
 
@@ -983,18 +1119,34 @@ object FloatingAudioRecorder {
         ioScope.launch {
             runCatching { threadToJoin?.join(2500L) }
             val cacheDir = File(appCtx.cacheDir, "mp3_temp").apply { mkdirs() }
+            val tempM4a = File(cacheDir, "conv_${System.currentTimeMillis()}.m4a")
             val tempMp3 = File(cacheDir, "conv_${System.currentTimeMillis()}.mp3")
             val savedUri = try {
                 if (sourcePcm != null && sourcePcm.exists() && sourcePcm.length() > 0L) {
-                    val converted = convertPcmFileToMp3(
+                    val encodedM4a = convertPcmFileToAacM4a(
                         pcmFile = sourcePcm,
-                        mp3File = tempMp3,
+                        m4aFile = tempM4a,
                         sampleRate = PREFERRED_SAMPLE_RATE,
                         bitrateKbps = BITRATE_KBPS,
                         channels = CHANNELS,
                         gain = convertGain
                     )
-                    if (converted) {
+                    if (encodedM4a) {
+                        persistAudioToMusicSmartShortcuts(
+                            context = appCtx,
+                            tempFile = tempM4a,
+                            displayName = buildOutputFileName(extension = ".m4a"),
+                            mimeType = "audio/mp4"
+                        )
+                    } else if (convertPcmFileToMp3(
+                            pcmFile = sourcePcm,
+                            mp3File = tempMp3,
+                            sampleRate = PREFERRED_SAMPLE_RATE,
+                            bitrateKbps = BITRATE_KBPS,
+                            channels = CHANNELS,
+                            gain = convertGain
+                        )
+                    ) {
                         persistMp3ToMusicSmartShortcuts(appCtx, tempMp3)
                     } else {
                         null
@@ -1016,6 +1168,7 @@ object FloatingAudioRecorder {
                 if (sourcePcm != null) {
                     runCatching { sourcePcm.delete() }
                 }
+                runCatching { tempM4a.delete() }
                 runCatching { tempMp3.delete() }
             }
 
@@ -1024,9 +1177,9 @@ object FloatingAudioRecorder {
             FloatingGalleryMusicHelper.cachedAllFiles = null
 
             val fileNameMsg = if (savedUri != null) {
-                "Saved MP3 in Music/SmartShortcuts"
+                "Saved Audio in Music/SmartShortcuts"
             } else {
-                "Unable to save MP3 recording"
+                "Unable to save audio recording"
             }
             lastSavedMessage = fileNameMsg
             mainHandler.post {
@@ -1037,17 +1190,32 @@ object FloatingAudioRecorder {
         }
     }
 
-    internal fun buildOutputFileName(timestampMs: Long = System.currentTimeMillis()): String {
+    internal fun buildOutputFileName(
+        timestampMs: Long = System.currentTimeMillis(),
+        extension: String = ".mp3"
+    ): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestampMs))
-        return "SmartDot_Audio_$stamp.mp3"
+        return "SmartDot_Audio_$stamp$extension"
     }
 
-    internal fun persistMp3ToMusicSmartShortcuts(context: Context, tempFile: File): Uri? {
-        val displayName = buildOutputFileName()
+    internal fun persistMp3ToMusicSmartShortcuts(context: Context, tempFile: File): Uri? =
+        persistAudioToMusicSmartShortcuts(
+            context = context,
+            tempFile = tempFile,
+            displayName = buildOutputFileName(),
+            mimeType = "audio/mpeg"
+        )
+
+    internal fun persistAudioToMusicSmartShortcuts(
+        context: Context,
+        tempFile: File,
+        displayName: String = buildOutputFileName(extension = ".m4a"),
+        mimeType: String = "audio/mp4"
+    ): Uri? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                 put(
                     MediaStore.Audio.Media.RELATIVE_PATH,
                     "${Environment.DIRECTORY_MUSIC}/SmartShortcuts"

@@ -86,6 +86,7 @@ class FloatingWindowManager(
         var bubbleParams: WindowManager.LayoutParams? = null,
         var onCloseCleanup: (() -> Unit)? = null,
         var onBackPressed: (() -> Boolean)? = null,
+        var onMinimizeChanged: ((Boolean) -> Unit)? = null,
         internal var menuHeaderContainer: LinearLayout? = null,
         internal var menuBackdrop: View? = null,
         internal var titleAccessoryContainer: LinearLayout? = null,
@@ -977,6 +978,7 @@ class FloatingWindowManager(
             windowManager.addView(root, lp)
             root.requestFocus()
             activeWindows[windowId] = managed
+            onWindowOrderChanged?.invoke()
             managed
         } catch (e: Exception) {
             Log.e(TAG, "Failed adding floating mini-app window $windowId", e)
@@ -984,6 +986,8 @@ class FloatingWindowManager(
             null
         }
     }
+
+    var onWindowOrderChanged: (() -> Unit)? = null
 
     private fun updateWindowLayoutIfChanged(managed: ManagedWindow, minDeltaPx: Int = 0): Boolean {
         val lp = managed.layoutParams
@@ -1123,6 +1127,7 @@ class FloatingWindowManager(
             managed.isMaximized = false
         }
         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
+        onWindowOrderChanged?.invoke()
     }
 
     fun toggleFullscreen(managed: ManagedWindow) {
@@ -1158,6 +1163,7 @@ class FloatingWindowManager(
             managed.isMaximized = false
         }
         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
+        onWindowOrderChanged?.invoke()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1170,6 +1176,7 @@ class FloatingWindowManager(
         managed.closeMenu()
         managed.isMinimized = true
         managed.edgeDockSide = dockSide
+        runCatching { managed.onMinimizeChanged?.invoke(true) }
         // Keep rootView attached as View.GONE so WebView / MediaPlayer audio continues cleanly!
         managed.rootView.visibility = View.GONE
 
@@ -1295,6 +1302,7 @@ class FloatingWindowManager(
         val wasEdgeDocked = managed.edgeDockSide != EdgeDockSide.NONE
         managed.edgeDockSide = EdgeDockSide.NONE
         managed.isMinimized = false
+        runCatching { managed.onMinimizeChanged?.invoke(false) }
         if (wasEdgeDocked) {
             val scrW = context.resources.displayMetrics.widthPixels
             if (!managed.isMaximized && managed.layoutParams.width > 0) {
@@ -1321,6 +1329,7 @@ class FloatingWindowManager(
         }
         activeWindows.remove(managed.windowId)
         activeWindows[managed.windowId] = managed
+        onWindowOrderChanged?.invoke()
     }
 
     fun closeWindow(windowId: String) {
@@ -1369,6 +1378,9 @@ class FloatingWindowManager(
                 managed.rootView.visibility = if (managed.isMinimized) View.GONE else View.VISIBLE
                 managed.bubbleView?.visibility = if (managed.isMinimized) View.VISIBLE else View.GONE
             }
+        }
+        if (!hidden) {
+            onWindowOrderChanged?.invoke()
         }
     }
 

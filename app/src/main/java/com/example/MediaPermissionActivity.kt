@@ -97,6 +97,12 @@ class MediaPermissionActivity : ComponentActivity() {
         }
 
         fun hasImagesAndVideoPermission(context: Context): Boolean {
+            return requiredPermissionsForGallery().all { perm ->
+                ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+
+        fun hasPartialGalleryPermission(context: Context): Boolean {
             return requiredPermissionsForGallery().any { perm ->
                 ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
             }
@@ -109,6 +115,12 @@ class MediaPermissionActivity : ComponentActivity() {
         }
 
         fun hasAllMediaPermissions(context: Context): Boolean {
+            return requiredPermissionsForAllMedia().all { perm ->
+                ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+
+        fun hasAnyMediaPermission(context: Context): Boolean {
             return requiredPermissionsForAllMedia().any { perm ->
                 ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
             }

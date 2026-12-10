@@ -90,8 +90,9 @@ class InlineTextSelectionView @JvmOverloads constructor(
     private val labelPadX = 2.5f * density
     private val labelPadY = 1.5f * density
 
-    // Strict single-word selection (0dp edge tolerance) & slim 3dp highlighter drag stroke
-    private val singleTapMaxMovePx = 15f
+    // Generous +14dp tap tolerance so small words/lines never drop taps
+    private val tapHitPaddingPx = 14f * density
+    private val singleTapMaxMovePx = maxOf(tapTouchSlop, 14f * density)
 
     // Borderless selection fills + slim 3dp highlighter pen
     private val selectedHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -853,7 +854,7 @@ class InlineTextSelectionView @JvmOverloads constructor(
                     }
                     return true
                 }
-                // Single tap (< 15px move) -> toggle that specific word without clearing other selected words
+                // Single tap -> toggle that specific word without clearing other selected words
                 performClick()
                 val hitId = findTappedNodeId(event.x, event.y) ?: downHitNodeId
                 if (hitId != null) {
@@ -1019,8 +1020,8 @@ class InlineTextSelectionView @JvmOverloads constructor(
     private fun findTappedNodeId(x: Float, y: Float): Int? {
         val candidates = activeWordList()
 
-        // Strict single-word bounding box hit only (pick smallest box if overlapping; zero neighbor spillover)
-        var bestId: Int? = null
+        // 1. Exact box hit (pick smallest bounding box if overlapping)
+        var bestExactId: Int? = null
         var bestArea = Float.MAX_VALUE
         for (mapped in candidates) {
             val r = mapped.rect
@@ -1028,10 +1029,33 @@ class InlineTextSelectionView @JvmOverloads constructor(
                 val area = r.width().coerceAtLeast(1f) * r.height().coerceAtLeast(1f)
                 if (area < bestArea) {
                     bestArea = area
-                    bestId = mapped.node.id
+                    bestExactId = mapped.node.id
                 }
             }
         }
-        return bestId
+        if (bestExactId != null) return bestExactId
+
+        // 2. Expanded +14dp hit box fallback (pick nearest word box within +14dp tolerance)
+        var bestNearId: Int? = null
+        var bestDistSq = Float.MAX_VALUE
+        for (mapped in candidates) {
+            val r = mapped.rect
+            if (x >= r.left - tapHitPaddingPx &&
+                x <= r.right + tapHitPaddingPx &&
+                y >= r.top - tapHitPaddingPx &&
+                y <= r.bottom + tapHitPaddingPx
+            ) {
+                val clampedX = x.coerceIn(r.left, r.right)
+                val clampedY = y.coerceIn(r.top, r.bottom)
+                val dx = x - clampedX
+                val dy = y - clampedY
+                val distSq = dx * dx + dy * dy
+                if (distSq < bestDistSq) {
+                    bestDistSq = distSq
+                    bestNearId = mapped.node.id
+                }
+            }
+        }
+        return bestNearId
     }
 }

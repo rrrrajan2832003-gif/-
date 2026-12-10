@@ -73,16 +73,19 @@ class SmartDotFiveFixesUpgradeTest {
     }
 
     @Test
-    fun `Upgrade 1a - Minimal White is strict default and all 8 icon styles style both Sidebar Panel and Text Copy Toolbar`() {
+    fun `Upgrade 1a - Minimal White is strict default and all 11 icon styles style both Sidebar Panel and Text Copy Toolbar`() {
         val prefs = appContext.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         assertEquals("Minimal White", PanelIconStyleHelper.DEFAULT_STYLE)
         assertEquals("Minimal White", PanelIconStyleHelper.getSelectedStyle(appContext))
-        assertEquals(8, PanelIconStyleHelper.ICON_STYLES.size)
+        assertEquals(11, PanelIconStyleHelper.ICON_STYLES.size)
         listOf(
             "Minimal White",
-            "Glossy Shine Icons",
+            "Pure White",
+            "Prism 3D Bevel",
+            "Chrome Gloss Circle",
+            "3D Ceramic Pop",
+            "Solar Neon Ring",
             "Neon Glow Icons",
-            "3D Glass Icons",
             "Duo-Tone Vibrant",
             "Bold Sharp Outline",
             "Liquid Chrome / Metallic",
@@ -90,6 +93,15 @@ class SmartDotFiveFixesUpgradeTest {
         ).forEach { expected ->
             assertTrue("Missing style $expected", PanelIconStyleHelper.ICON_STYLES.contains(expected))
             assertTrue("Missing style $expected in ALL_STYLES", PanelIconStyleHelper.ALL_STYLES.contains(expected))
+        }
+        listOf(
+            "Glossy Shine Icons",
+            "3D Glass Icons",
+            "Quick Settings",
+            "Neon Cyber",
+            "Minimal Floating Pill"
+        ).forEach { removed ->
+            assertFalse("Removed style '$removed' must not exist in ALL_STYLES", PanelIconStyleHelper.ALL_STYLES.contains(removed))
         }
 
         val serviceCtrl = Robolectric.buildService(FloatingService::class.java).create()
@@ -153,14 +165,13 @@ class SmartDotFiveFixesUpgradeTest {
     }
 
     @Test
-    fun `Upgrade 1b - Floating Panel & Icon Style lives inside Sidebar Appearance card with Minimal White and 7 new styles`() {
+    fun `Upgrade 1b - Floating Panel & Icon Style lives inside Sidebar Appearance card with updated styles and Icon Circle Size slider`() {
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasTestTag("card_sidebar_settings"))
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasTestTag("panel_style_selector"))
 
         composeRule.onNodeWithTag("card_sidebar_settings").assertIsDisplayed()
-        composeRule.onNodeWithTag("sidebar_color_palette").assertIsDisplayed()
         composeRule.onNodeWithTag("panel_style_selector").assertIsDisplayed()
 
         assertTrue(
@@ -171,9 +182,12 @@ class SmartDotFiveFixesUpgradeTest {
 
         listOf(
             "Minimal White",
-            "Glossy Shine Icons",
+            "Pure White",
+            "Prism 3D Bevel",
+            "Chrome Gloss Circle",
+            "3D Ceramic Pop",
+            "Solar Neon Ring",
             "Neon Glow Icons",
-            "3D Glass Icons",
             "Duo-Tone Vibrant",
             "Bold Sharp Outline",
             "Liquid Chrome / Metallic",
@@ -184,6 +198,13 @@ class SmartDotFiveFixesUpgradeTest {
                 composeRule.onAllNodesWithText(styleName).fetchSemanticsNodes().isNotEmpty()
             )
         }
+
+        // Dismiss dropdown before scrolling to Icon Circle Size slider
+        composeRule.onNodeWithTag("panel_style_selector").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("slider_icon_circle_size"))
+        composeRule.onNodeWithTag("slider_icon_circle_size").assertIsDisplayed()
     }
 
     @Test

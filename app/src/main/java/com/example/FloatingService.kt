@@ -199,6 +199,7 @@ class FloatingService : Service() {
     @Volatile private var cachedGridCols: Int = 3
     @Volatile private var cachedHideShortcutLabels: Boolean = false
     @Volatile private var cachedShortcutIconSizePreset: String = "Extra Large"
+    @Volatile private var cachedIconCircleSizeDp: Int = PanelIconStyleHelper.DEFAULT_ICON_CIRCLE_SIZE_DP
     @Volatile private var isPrefListenerRegistered: Boolean = false
     @Volatile private var isCachesInitialized: Boolean = false
 
@@ -296,6 +297,7 @@ class FloatingService : Service() {
         }
         syncShakeTorchListener()
         FloatingGalleryMusicHelper.preloadAllMediaAsync(this, serviceScope)
+        FloatingMediaFilesHelper.preloadFoldersAsync(this, serviceScope)
         runCatching { ScreenOcrHelper.prewarm(this) }
         runCatching { SmartDotTtsWarmup.prewarm(this) }
         Handler(Looper.getMainLooper()).post {
@@ -390,6 +392,10 @@ class FloatingService : Service() {
         cachedGridCols = prefs.getInt("menu_grid_cols", 3).coerceIn(1, 5)
         cachedHideShortcutLabels = prefs.getBoolean(PREF_HIDE_SHORTCUT_LABELS, false)
         cachedShortcutIconSizePreset = prefs.getString("shortcut_icon_size_preset", "Extra Large") ?: "Extra Large"
+        cachedIconCircleSizeDp = prefs.getInt(
+            PanelIconStyleHelper.PREF_ICON_CIRCLE_SIZE,
+            PanelIconStyleHelper.DEFAULT_ICON_CIRCLE_SIZE_DP
+        ).coerceIn(PanelIconStyleHelper.MIN_ICON_CIRCLE_SIZE_DP, PanelIconStyleHelper.MAX_ICON_CIRCLE_SIZE_DP)
         val defaultTopShortcuts = "calculator,translate,clipboard,notes,open_app_drawer,settings"
         val topSavedStr = prefs.getString("top_shortcuts_list", defaultTopShortcuts) ?: defaultTopShortcuts
         cachedTopShortcuts = topSavedStr.split(",").filter { it.isNotEmpty() }
@@ -1708,8 +1714,31 @@ class FloatingService : Service() {
         if (!::windowManager.isInitialized) {
             windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         }
-        return floatingWindowManager ?: FloatingWindowManager(this, windowManager).also {
-            floatingWindowManager = it
+        return floatingWindowManager ?: FloatingWindowManager(this, windowManager).also { mgr ->
+            mgr.onWindowOrderChanged = {
+                Handler(Looper.getMainLooper()).post {
+                    reassertSidebarAndDotOnTop()
+                }
+            }
+            floatingWindowManager = mgr
+        }
+    }
+
+    internal fun reassertSidebarAndDotOnTop() {
+        if (isShieldHidden || !::windowManager.isInitialized) return
+        if (::floatingView.isInitialized && (isFloatingViewAdded || floatingView.isAttachedToWindow)) {
+            runCatching {
+                windowManager.removeView(floatingView)
+                windowManager.addView(floatingView, params)
+            }
+        }
+        val sbView = sidebarView
+        val sbParams = sidebarParams
+        if (sbView != null && sbParams != null && (isSidebarViewAdded || sbView.isAttachedToWindow)) {
+            runCatching {
+                windowManager.removeView(sbView)
+                windowManager.addView(sbView, sbParams)
+            }
         }
     }
 
@@ -2775,7 +2804,9 @@ class FloatingService : Service() {
             contentDescription = actionLabel
         }
 
-        val effectiveIconRoom = if (isStyledTile) (iconSizeDp * 0.90f).coerceAtLeast(14f) else iconSizeDp
+        val maxCircleRoom = if (hideShortcutLabels) (rowHeightDp - 4f).coerceAtLeast(22f) else (rowHeightDp - 16f).coerceAtLeast(20f)
+        val configuredCircleDp = (cachedIconCircleSizeDp.toFloat() * colScale).coerceIn(20f, maxCircleRoom)
+        val effectiveIconRoom = (configuredCircleDp * 0.58f).coerceAtLeast(13f).coerceAtMost(iconSizeDp)
         val iconTint = PanelIconStyleHelper.resolveIconTint(
             style = iconPackStyle,
             accentColor = accentColor,
@@ -2785,17 +2816,30 @@ class FloatingService : Service() {
             style = iconPackStyle,
             isEmpty = isEmpty
         )
-        val iconImage = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                (effectiveIconRoom * density).toInt(),
-                (effectiveIconRoom * density).toInt()
-            ).apply {
+        val circlePx = (configuredCircleDp * density).toInt()
+        val iconCircleBox = FrameLayout(this).apply {
+            tag = "shortcut_icon_circle_$actionId"
+            layoutParams = LinearLayout.LayoutParams(circlePx, circlePx).apply {
                 bottomMargin = when {
                     hideShortcutLabels -> 0
                     rowHeightDp < 60f || gridCols >= 5 -> (1 * density).toInt()
                     else -> (2 * density).toInt()
                 }
             }
+            background = PanelIconStyleHelper.buildIconBadgeDrawable(
+                style = iconPackStyle,
+                accentColor = accentColor,
+                density = density,
+                isEmpty = isEmpty,
+                isCircularRing = true
+            )
+        }
+        val iconImage = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                (effectiveIconRoom * density).toInt(),
+                (effectiveIconRoom * density).toInt(),
+                Gravity.CENTER
+            )
             setImageResource(actionIconRes)
             if (isEmpty) {
                 setColorFilter(Color.parseColor("#475569"), PorterDuff.Mode.SRC_IN)
@@ -2804,6 +2848,7 @@ class FloatingService : Service() {
                 setColorFilter(iconTint, PorterDuff.Mode.SRC_IN)
             }
         }
+        iconCircleBox.addView(iconImage)
 
         val labelText = TextView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -2820,7 +2865,7 @@ class FloatingService : Service() {
             visibility = if (hideShortcutLabels) View.GONE else View.VISIBLE
         }
 
-        itemLayout.addView(iconImage)
+        itemLayout.addView(iconCircleBox)
         itemLayout.addView(labelText)
         return itemLayout
     }

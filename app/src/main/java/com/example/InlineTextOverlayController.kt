@@ -1264,25 +1264,25 @@ class InlineTextOverlayController(
         accentColor: Int,
         density: Float
     ): ImageButton {
-        val btnSizePx = (42 * density).toInt()
-        val btnHeightPx = (40 * density).toInt()
-        val padPx = (10 * density).toInt()
-        val marginPx = (2 * density).toInt()
+        val circleSizeDp = PanelIconStyleHelper.getIconCircleSizeDp(context).toFloat()
+        val circlePx = (circleSizeDp * density).toInt()
+        val padPx = ((circleSizeDp * 0.19f) * density).toInt().coerceIn((4 * density).toInt(), (9 * density).toInt())
+        val marginPx = (3 * density).toInt()
 
         val iconStyle = PanelIconStyleHelper.getSelectedStyle(context)
         return ImageButton(context).apply {
             id = viewId
             tag = "toolbar_action_${action.id}"
             setImageResource(action.iconRes)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = action.contentDesc
             TooltipCompat.setTooltipText(this, action.label)
             isClickable = true
             isFocusable = true
-            setPadding(padPx, (8 * density).toInt(), padPx, (8 * density).toInt())
+            setPadding(padPx, padPx, padPx, padPx)
 
-            layoutParams = LinearLayout.LayoutParams(btnSizePx, btnHeightPx).apply {
-                setMargins(marginPx, 0, marginPx, 0)
+            layoutParams = LinearLayout.LayoutParams(circlePx, circlePx).apply {
+                setMargins(marginPx, (2 * density).toInt(), marginPx, (2 * density).toInt())
                 gravity = Gravity.CENTER_VERTICAL
             }
 

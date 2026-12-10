@@ -216,6 +216,21 @@ object FloatingMiniApps {
                         configurable: true
                     });
                 } catch (e) {}
+                try {
+                    var proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+                    if (proto && !proto.__smartDotPauseGuarded) {
+                        var origPause = proto.pause;
+                        proto.__smartDotPauseGuarded = true;
+                        proto.pause = function() {
+                            if (this && this.tagName === 'VIDEO' && !this.ended &&
+                                Date.now() <= (window.__smartDotYtMiniTransitionUntil || 0) &&
+                                window.__smartDotYtShouldKeepPlaying) {
+                                return;
+                            }
+                            return origPause.apply(this, arguments);
+                        };
+                    }
+                } catch (e) {}
                 document.addEventListener('play', function(ev) {
                     if (ev && ev.target && ev.target.tagName === 'VIDEO') {
                         window.__smartDotYtShouldKeepPlaying = true;
@@ -255,15 +270,20 @@ object FloatingMiniApps {
 
     internal val YOUTUBE_PRESERVE_MINI_PLAYBACK_JS = """
         (function() {
-            var until = Date.now() + 1800;
+            var until = Date.now() + 2500;
             window.__smartDotYtMiniTransitionUntil = Math.max(window.__smartDotYtMiniTransitionUntil || 0, until);
             var v = document.querySelector('video');
             if (!v || v.ended) return 'no_video';
             if (!v.paused) {
                 window.__smartDotYtShouldKeepPlaying = true;
+                try {
+                    var p0 = v.play();
+                    if (p0 && typeof p0.catch === 'function') p0.catch(function(){});
+                } catch (e) {}
                 return 'playing';
             }
-            if (window.__smartDotYtShouldKeepPlaying) {
+            if (window.__smartDotYtShouldKeepPlaying || v.currentTime > 0) {
+                window.__smartDotYtShouldKeepPlaying = true;
                 try {
                     var p = v.play();
                     if (p && typeof p.catch === 'function') p.catch(function(){});
@@ -3975,6 +3995,10 @@ object FloatingMiniApps {
                     webView.onResume()
                     webView.evaluateJavascript(YOUTUBE_PLAYBACK_KEEPALIVE_JS, null)
                     webView.evaluateJavascript(YOUTUBE_PRESERVE_MINI_PLAYBACK_JS, null)
+                    webView.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');if(v&&v.paused&&!v.ended&&(window.__smartDotYtShouldKeepPlaying||v.currentTime>0)){try{v.play();}catch(e){}}})();",
+                        null
+                    )
                 }
             }
 
@@ -4001,10 +4025,6 @@ object FloatingMiniApps {
                 // Keep feedWebView from stealing input/audio focus during player resize
                 feedWebView.isFocusable = false
                 feedWebView.isFocusableInTouchMode = false
-                if (!feedLoaded) {
-                    feedLoaded = true
-                    feedWebView.loadUrl(resolveYouTubeUrl("https://m.youtube.com"))
-                }
                 isMiniMode = true
                 playerContainer.isMiniMode = true
                 playerContainer.visibility = View.VISIBLE
@@ -4037,11 +4057,16 @@ object FloatingMiniApps {
                 webView.post { preserveYouTubePlaybackForMiniTransition() }
                 webView.postDelayed({
                     preserveYouTubePlaybackForMiniTransition()
+                    if (isMiniMode && !feedLoaded) {
+                        feedLoaded = true
+                        feedWebView.loadUrl(resolveYouTubeUrl("https://m.youtube.com"))
+                    }
                     feedWebView.isFocusable = true
                     feedWebView.isFocusableInTouchMode = true
-                }, 180L)
+                }, 220L)
                 webView.postDelayed({ preserveYouTubePlaybackForMiniTransition() }, 450L)
-                webView.postDelayed({ preserveYouTubePlaybackForMiniTransition() }, 850L)
+                webView.postDelayed({ preserveYouTubePlaybackForMiniTransition() }, 900L)
+                webView.postDelayed({ preserveYouTubePlaybackForMiniTransition() }, 1400L)
             }
 
             fun closeMiniPlayerToFeed() {
@@ -4511,21 +4536,66 @@ object FloatingMiniApps {
     internal val SONG_RECOGNIZER_JS = """
         (function() {
             var ignoredTerms = [
-                'aha music', 'identify songs', 'song identifier', 'browser', 'extension',
+                'aha music', 'aha-music', 'identify songs', 'song identifier', 'browser', 'extension',
                 'microphone', 'listening', 'start', 'privacy', 'cookie', 'download', 'chrome',
+                'firefox', 'edge', 'pricing', 'upgrade', 'subscribe', 'sign in', 'log in',
                 'what song is this', 'search a song', 'play, sing, or hum', 'sing, or hum',
-                'try again', 'hum to search', 'google', 'skip to main', 'sign in', 'filters',
-                'music recognition', 'click to identify', 'recognize music'
+                'try again', 'hum to search', 'google', 'skip to main', 'filters',
+                'music recognition', 'click to identify', 'recognize music', 'no result',
+                'not found', 'couldn\'t recognize', 'sample song', 'demo', 'example',
+                'how it works', 'faq', 'powered by', 'acrcloud', 'advertisement'
+            ];
+            var adBlockedTokens = [
+                'extension', 'chrome', 'firefox', 'edge', 'download', 'install', 'pricing',
+                'upgrade', 'login', 'sign', 'cookie', 'privacy', 'terms', 'demo', 'sample',
+                'example', 'youtube', 'spotify', 'apple', 'shazam', 'ad-', 'ads', 'banner',
+                'promo', 'sponsor', 'menu', 'nav', 'header', 'footer'
             ];
             function isIgnoredText(t) {
-                var low = t.toLowerCase();
-                if (low.length < 2 || low.length > 110) return true;
+                var low = (t || '').trim().toLowerCase();
+                if (low.length < 2 || low.length > 96) return true;
                 for (var i = 0; i < ignoredTerms.length; i++) {
                     if (low.indexOf(ignoredTerms[i]) !== -1) return true;
                 }
                 return false;
             }
+            function isAdOrPromoElement(el) {
+                if (!el) return true;
+                if (el.tagName === 'A' && el.getAttribute('href')) {
+                    var href = (el.getAttribute('href') || '').toLowerCase();
+                    if (href.indexOf('http') === 0 || href.indexOf('/') === 0) return true;
+                }
+                var cur = el;
+                var depth = 0;
+                while (cur && depth < 5) {
+                    var meta = ((cur.tagName || '') + ' ' + (cur.id || '') + ' ' + (cur.className || '') + ' ' + (cur.getAttribute && cur.getAttribute('href') || '')).toLowerCase();
+                    for (var k = 0; k < adBlockedTokens.length; k++) {
+                        if (meta.indexOf(adBlockedTokens[k]) !== -1) return true;
+                    }
+                    if (cur.tagName === 'NAV' || cur.tagName === 'HEADER' || cur.tagName === 'FOOTER') return true;
+                    cur = cur.parentElement;
+                    depth++;
+                }
+                return false;
+            }
+            function isVisibleControl(el) {
+                if (!el) return false;
+                var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                return !!(r && r.width >= 20 && r.height >= 20);
+            }
+            function collectPreExistingTitles() {
+                var map = {};
+                var nodes = document.querySelectorAll('h1, h2, h3, h4, .song-title, .track-title, .result-title, .song-name, .track-name, [class*="title"], [class*="song"], [class*="track"]');
+                for (var i = 0; i < nodes.length; i++) {
+                    var txt = (nodes[i].textContent || '').trim();
+                    if (txt) map[txt] = true;
+                }
+                return map;
+            }
             window.__smartDotForceTapListen = function() {
+                if (!window.__smartDotPreListenTexts) {
+                    window.__smartDotPreListenTexts = collectPreExistingTitles();
+                }
                 var selectors = [
                     '#record',
                     '#recordBtn',
@@ -4537,36 +4607,38 @@ object FloatingMiniApps {
                     'button[aria-label*="identify" i]',
                     'button[aria-label*="microphone" i]',
                     'button[aria-label*="Search a song" i]',
-                    '[role="button"][aria-label*="Search a song" i]',
-                    'button[aria-label*="song" i]',
-                    '[role="button"][aria-label*="microphone" i]',
                     'button[aria-label*="Listen" i]',
                     'button[aria-label*="record" i]',
-                    'button[class*="listen" i]',
-                    '[id*="identify" i]',
-                    '[class*="identify" i]'
+                    'button[class*="listen" i]'
                 ];
                 for (var s = 0; s < selectors.length; s++) {
                     var el = document.querySelector(selectors[s]);
-                    if (el) {
-                        try { el.click(); } catch (_) {}
+                    if (el && !isAdOrPromoElement(el) && isVisibleControl(el)) {
+                        try {
+                            window.__smartDotListenTriggeredAt = Date.now();
+                            el.click();
+                        } catch (_) {}
                         if (window.SmartDotSongBridge) {
                             window.SmartDotSongBridge.onListeningState('Listening to music audio...');
                         }
                         return true;
                     }
                 }
-                var allButtons = document.querySelectorAll('button, [role="button"], a[role="button"], div[onclick]');
+                var allButtons = document.querySelectorAll('button, [role="button"]');
                 for (var b = 0; b < allButtons.length; b++) {
-                    var label = ((allButtons[b].textContent || '') + ' ' + (allButtons[b].getAttribute('aria-label') || '') + ' ' + (allButtons[b].id || '') + ' ' + (allButtons[b].className || '')).toLowerCase();
-                    if (label.indexOf('identify') !== -1 ||
-                        label.indexOf('search a song') !== -1 ||
+                    var btn = allButtons[b];
+                    if (isAdOrPromoElement(btn) || !isVisibleControl(btn)) continue;
+                    var label = ((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || '')).toLowerCase();
+                    if (label.indexOf('search a song') !== -1 ||
                         label.indexOf('hum a song') !== -1 ||
-                        label.indexOf('try again') !== -1 ||
+                        label.indexOf('identify') !== -1 ||
                         label.indexOf('listen') !== -1 ||
                         label.indexOf('record') !== -1 ||
                         label.indexOf('mic') !== -1) {
-                        try { allButtons[b].click(); } catch (_) {}
+                        try {
+                            window.__smartDotListenTriggeredAt = Date.now();
+                            btn.click();
+                        } catch (_) {}
                         if (window.SmartDotSongBridge) {
                             window.SmartDotSongBridge.onListeningState('Listening to music audio...');
                         }
@@ -4580,6 +4652,8 @@ object FloatingMiniApps {
                 return;
             }
             window.__smartDotSongObserverInstalled = true;
+            window.__smartDotPreListenTexts = collectPreExistingTitles();
+            window.__smartDotListenTriggeredAt = 0;
             var autoTapped = false;
             function tryTapListen() {
                 if (autoTapped) return;
@@ -4588,17 +4662,22 @@ object FloatingMiniApps {
                 }
             }
             function scanSongResult() {
+                if (!window.__smartDotListenTriggeredAt) return false;
+                if (Date.now() - window.__smartDotListenTriggeredAt < 1800) return false;
                 var nodes = document.querySelectorAll(
                     '.song-title, .track-title, .result-title, .song-name, .track-name, ' +
                     '[class*="song-name"], [class*="track-name"], [class*="songTitle"], [class*="trackTitle"], ' +
-                    '[data-attrid="title"] span, [data-attrid*="song"] .PZPZlf, .SPZz6b h2, [data-entityname], ' +
-                    '[class*="result"] h1, [class*="result"] h2, [class*="result"] h3, [class*="result"] .title'
+                    '[data-attrid="title"] span, [data-attrid*="song"] .PZPZlf, .SPZz6b h2'
                 );
+                var preMap = window.__smartDotPreListenTexts || {};
                 for (var i = 0; i < nodes.length; i++) {
-                    var txt = (nodes[i].textContent || '').trim();
-                    if (txt && !isIgnoredText(txt)) {
-                        var artistEl = document.querySelector('.song-artist, .artist-name, [class*="artist"], [data-attrid*="artist"] .LrzXr');
-                        var artist = artistEl ? (artistEl.textContent || '').trim() : '';
+                    var node = nodes[i];
+                    if (isAdOrPromoElement(node) || !isVisibleControl(node)) continue;
+                    var txt = (node.textContent || '').trim();
+                    if (txt && !preMap[txt] && !isIgnoredText(txt)) {
+                        var card = node.closest ? (node.closest('[class*="result"], [class*="song"], [class*="track"], .card, section, div') || node.parentElement) : node.parentElement;
+                        var artistEl = card ? card.querySelector('.song-artist, .artist-name, [class*="artist"], [data-attrid*="artist"] .LrzXr') : null;
+                        var artist = (artistEl && !isAdOrPromoElement(artistEl)) ? (artistEl.textContent || '').trim() : '';
                         var full = (artist && !isIgnoredText(artist) && txt.indexOf(artist) === -1)
                             ? (txt + ' ' + artist) : txt;
                         if (window.SmartDotSongBridge) {
@@ -4762,9 +4841,13 @@ object FloatingMiniApps {
                         pkg == SelectionToolbarHelper.SEARCH_LITE_PACKAGE
                     ) {
                         val nodes = runCatching { a11y.extractVisibleScreenTextNodes() }.getOrNull().orEmpty()
-                        val hasResultIndicator = nodes.any {
+                        val stillListening = nodes.any {
                             val t = it.text.lowercase(Locale.ROOT)
-                            t.contains("lyrics") || t.contains("youtube") || t.contains("listen") || t.contains("artist")
+                            t == "listening" || t == "listening..." || t.contains("play, sing, or hum")
+                        }
+                        val hasResultIndicator = !stillListening && nodes.any {
+                            val t = it.text.lowercase(Locale.ROOT)
+                            t.contains("lyrics") || t.contains("youtube") || t.contains("listen on") || t.contains("artist")
                         }
                         if (hasResultIndicator) {
                             val titleNode = nodes.firstOrNull { n ->
@@ -4774,7 +4857,9 @@ object FloatingMiniApps {
                                     !ignoredGoogleUiText.contains(low) &&
                                     !low.startsWith("search") &&
                                     !low.startsWith("play,") &&
-                                    !low.contains("google")
+                                    !low.contains("google") &&
+                                    !low.contains("match") &&
+                                    !low.endsWith("%")
                             }
                             if (titleNode != null) {
                                 googleSongPollRunnable = null

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -141,6 +142,12 @@ object FloatingGalleryMusicHelper {
 
     @Volatile
     var cachedAllFiles: List<GalleryMediaItem>? = null
+
+    @Volatile
+    private var mediaContentObserverRegistered = false
+
+    @Volatile
+    private var debouncedRefreshRunnable: Runnable? = null
 
     // Background Music Playback Singleton State
     @Volatile
@@ -281,19 +288,49 @@ object FloatingGalleryMusicHelper {
         notifyPlaybackListeners()
     }
 
+    fun registerMediaContentObserver(context: Context) {
+        if (mediaContentObserverRegistered) return
+        val appCtx = context.applicationContext ?: context
+        mediaContentObserverRegistered = true
+        val observer = object : ContentObserver(bgMainHandler) {
+            override fun onChange(selfChange: Boolean) {
+                debouncedRefreshRunnable?.let { bgMainHandler.removeCallbacks(it) }
+                val r = Runnable {
+                    preloadAllMediaAsync(appCtx, preloadScope)
+                }
+                debouncedRefreshRunnable = r
+                bgMainHandler.postDelayed(r, 600L)
+            }
+        }
+        val resolver = appCtx.contentResolver
+        listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Files.getContentUri("external")
+        ).forEach { uri ->
+            runCatching { resolver.registerContentObserver(uri, true, observer) }
+        }
+    }
+
     fun preloadAllMediaAsync(
         context: Context,
         scope: CoroutineScope = preloadScope
     ) {
         val appCtx = context.applicationContext ?: context
+        registerMediaContentObserver(appCtx)
         val hasAudio = MediaPermissionActivity.hasAudioPermission(appCtx)
-        val hasGallery = MediaPermissionActivity.hasImagesAndVideoPermission(appCtx)
-        if (!hasAudio && !hasGallery) return
+        val hasGallery = MediaPermissionActivity.hasPartialGalleryPermission(appCtx)
+        val hasAny = MediaPermissionActivity.hasAnyMediaPermission(appCtx)
+        if (!hasAudio && !hasGallery && !hasAny) return
         scope.launch(Dispatchers.IO) {
-            if (hasAudio && isActive) runCatching { queryAudioLibrary(appCtx) }
-            if (hasGallery && isActive) {
+            if ((hasAudio || hasAny) && isActive) runCatching { queryAudioLibrary(appCtx) }
+            if ((hasGallery || hasAny) && isActive) {
                 runCatching { queryPhotosAndVideos(appCtx, GalleryFilter.ALL) }
                 if (isActive) runCatching { queryAllFiles(appCtx) }
+            }
+            if (isActive) {
+                runCatching { FloatingMediaFilesHelper.preloadFoldersNow(appCtx) }
             }
         }
     }
@@ -416,12 +453,12 @@ object FloatingGalleryMusicHelper {
 
                 while (cursor.moveToNext()) {
                     val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
-                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                    if (name.isBlank()) continue
+                    val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                    val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                    val name = rawName.ifBlank { rawPath.substringAfterLast('/') }.ifBlank { "audio_$id" }
                     val duration = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
                     val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
                     val dateSec = if (dateIdx >= 0) cursor.getLong(dateIdx).coerceAtLeast(0L) else 0L
-                    val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
                     val folder = extractFolderLabel(rawPath, "Music")
                     addUnique(
                         AudioTrackItem(
@@ -537,11 +574,11 @@ object FloatingGalleryMusicHelper {
                     }
                     while (cursor.moveToNext()) {
                         val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
-                        val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                        if (name.isBlank()) continue
+                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                        val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val name = rawName.ifBlank { rawPath.substringAfterLast('/') }.ifBlank { "IMG_$id" }
                         val dateSec = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
                         val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
                         addUnique(
                             GalleryMediaItem(
                                 id = id,
@@ -600,12 +637,12 @@ object FloatingGalleryMusicHelper {
                     }
                     while (cursor.moveToNext()) {
                         val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
-                        val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                        if (name.isBlank()) continue
+                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                        val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val name = rawName.ifBlank { rawPath.substringAfterLast('/') }.ifBlank { "VID_$id.mp4" }
                         val dur = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
                         val dateSec = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
                         val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
                         addUnique(
                             GalleryMediaItem(
                                 id = id,
@@ -624,6 +661,68 @@ object FloatingGalleryMusicHelper {
                 }
             }.onFailure {
                 android.util.Log.w("FloatingGalleryMusic", "Video MediaStore query failed", it)
+            }
+
+            // Secondary MediaStore.Files query for MEDIA_TYPE_VIDEO so videos on all OEMs appear reliably
+            val filesUri = MediaStore.Files.getContentUri("external")
+            runCatching {
+                val projection = buildList {
+                    add(MediaStore.Files.FileColumns._ID)
+                    add(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    add(MediaStore.Files.FileColumns.DATE_ADDED)
+                    add(MediaStore.Files.FileColumns.SIZE)
+                    add(MediaStore.Files.FileColumns.MIME_TYPE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        add(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        add(MediaStore.Files.FileColumns.DATA)
+                    }
+                }.toTypedArray()
+                val sel = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=?"
+                val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString())
+                context.contentResolver.query(
+                    filesUri,
+                    projection,
+                    sel,
+                    args,
+                    "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                    val nameIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val dateIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                    val sizeIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                    val mimeIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                    val pathIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cursor.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                    }
+                    while (cursor.moveToNext()) {
+                        val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                        val rawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                        val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val name = rawName.ifBlank { rawPath.substringAfterLast('/') }.ifBlank { "VID_$id.mp4" }
+                        val dateSec = if (dateIdx >= 0) cursor.getLong(dateIdx).coerceAtLeast(0L) else 0L
+                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else "video/*"
+                        addUnique(
+                            GalleryMediaItem(
+                                id = id,
+                                displayName = name,
+                                uri = ContentUris.withAppendedId(vidUri, id),
+                                isVideo = true,
+                                durationMs = 0L,
+                                dateAddedSec = dateSec,
+                                folderName = extractFolderLabel(rawPath, "Movies"),
+                                fileType = GalleryFileType.VIDEO,
+                                sizeBytes = size,
+                                mimeType = mime.ifBlank { "video/*" }
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -2164,9 +2263,23 @@ object FloatingGalleryMusicHelper {
             })
 
             fun stopGalleryVideoAudioCompletely() {
+                runCatching { videoView.setOnPreparedListener(null) }
+                runCatching { videoView.pause() }
                 runCatching { videoView.stopPlayback() }
+                runCatching { activeVideoPlayer?.setVolume(0f, 0f) }
+                runCatching {
+                    if (activeVideoPlayer?.isPlaying == true) {
+                        activeVideoPlayer?.stop()
+                    }
+                }
                 runCatching { activeVideoPlayer?.release() }
                 activeVideoPlayer = null
+            }
+
+            managed.onMinimizeChanged = { minimized ->
+                if (minimized) {
+                    stopGalleryVideoAudioCompletely()
+                }
             }
 
             fun showPane(target: View) {
@@ -2193,6 +2306,14 @@ object FloatingGalleryMusicHelper {
                         btnVideoMute.text = "🔊 Sound"
                         btnVideoPlayPause.text = "⏸ Pause"
                         videoView.setOnPreparedListener { mp ->
+                            if (isReleased || managed.isMinimized || videoPlayerView.visibility != View.VISIBLE) {
+                                runCatching {
+                                    mp.stop()
+                                    mp.release()
+                                }
+                                activeVideoPlayer = null
+                                return@setOnPreparedListener
+                            }
                             activeVideoPlayer = mp
                             videoSeekBar.max = mp.duration.coerceAtLeast(1)
                             videoView.start()
@@ -2887,8 +3008,9 @@ object FloatingGalleryMusicHelper {
             renderFilterChips()
             if (allIndexedFiles.isNotEmpty()) {
                 applyFilterAndRenderView()
+            } else {
+                refreshAllMedia()
             }
-            refreshAllMedia()
             showPane(gridRoot)
 
             container.addView(gridRoot)

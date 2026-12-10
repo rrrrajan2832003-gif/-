@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
     private val requestMediaPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        // Runtime media permissions granted/declined; Floating Gallery/Music check live status
+        FloatingGalleryMusicHelper.preloadAllMediaAsync(this)
     }
 
     private fun requestMissingMediaPermissionsOnLaunch() {
@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestMissingMediaPermissionsOnLaunch()
+        FloatingGalleryMusicHelper.preloadAllMediaAsync(this)
 
         // Handle incoming tab selection (e.g. settings vs about_app shortcut)
         activeTabState.value = intent?.getStringExtra("open_tab") ?: "settings"
@@ -452,6 +453,14 @@ fun SmartDotScreen(
     // Popup sizing & labels state
     val sizePresets = remember { listOf("Small", "Medium", "Large", "Extra Large") }
     var shortcutIconPreset by remember { mutableStateOf(prefs.getString("shortcut_icon_size_preset", "Extra Large") ?: "Extra Large") }
+    var iconCircleSizeDp by remember {
+        mutableStateOf(
+            prefs.getInt(
+                PanelIconStyleHelper.PREF_ICON_CIRCLE_SIZE,
+                PanelIconStyleHelper.DEFAULT_ICON_CIRCLE_SIZE_DP
+            ).coerceIn(PanelIconStyleHelper.MIN_ICON_CIRCLE_SIZE_DP, PanelIconStyleHelper.MAX_ICON_CIRCLE_SIZE_DP).toFloat()
+        )
+    }
     var hideShortcutLabels by remember { mutableStateOf(prefs.getBoolean(FloatingService.PREF_HIDE_SHORTCUT_LABELS, false)) }
     val panelStyleOptions = remember { PanelIconStyleHelper.ALL_STYLES }
     var iconPackStyle by remember {
@@ -1087,61 +1096,6 @@ fun SmartDotScreen(
                 )
 
                 Text(
-                    text = "Sidebar Color",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFF8FAFC),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("sidebar_color_palette")
-                ) {
-                    colorsPalette.chunked(5).forEach { rowColors ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            rowColors.forEach { (hex, shortName, parsedColor) ->
-                                val isSelected = dotColor.equals(hex, ignoreCase = true)
-                                val borderColor = if (isSelected) Color.White else Color.Transparent
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .clickable {
-                                            dotColor = hex
-                                            prefs.edit().putString("dot_color", hex).apply()
-                                            updateServiceStyle()
-                                        }
-                                        .testTag("sidebar_color_$shortName")
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(parsedColor)
-                                            .border(2.dp, borderColor, CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = shortName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) parsedColor else Color(0xFF64748B),
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = Color(0xFF334155), thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
-
-                Text(
                     text = "Floating Panel & Icon Style",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
@@ -1175,9 +1129,9 @@ fun SmartDotScreen(
                                     )
                                 )
                                 val cardCorner = when (styleOpt) {
-                                    "Minimal Floating Pill", "Soft Pastel Pill" -> 24.dp
-                                    "Neon Cyber", "Bold Sharp Outline" -> 8.dp
-                                    "Liquid Glass", "3D Glass Icons" -> 16.dp
+                                    "Soft Pastel Pill", "Chrome Gloss Circle" -> 24.dp
+                                    "Bold Sharp Outline" -> 8.dp
+                                    "Liquid Glass", "3D Ceramic Pop", "Prism 3D Bevel" -> 16.dp
                                     else -> 12.dp
                                 }
                                 Row(
@@ -1210,7 +1164,7 @@ fun SmartDotScreen(
                                             .clip(CircleShape)
                                             .background(previewTint)
                                             .border(
-                                                width = if (styleOpt == "Minimal White") 1.dp else 0.dp,
+                                                width = if (styleOpt == "Minimal White" || styleOpt == "Pure White") 1.dp else 0.dp,
                                                 color = Color(0xFF64748B),
                                                 shape = CircleShape
                                             )
@@ -1648,6 +1602,44 @@ fun SmartDotScreen(
                         }
                     }
                 }
+
+                HorizontalDivider(color = Color(0xFF334155), thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Icon Circle Size",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF94A3B8)
+                    )
+                    Text(
+                        text = "${iconCircleSizeDp.roundToInt()}dp",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = activeAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Slider(
+                    value = iconCircleSizeDp,
+                    onValueChange = {
+                        val snapped = it.roundToInt().coerceIn(
+                            PanelIconStyleHelper.MIN_ICON_CIRCLE_SIZE_DP,
+                            PanelIconStyleHelper.MAX_ICON_CIRCLE_SIZE_DP
+                        )
+                        iconCircleSizeDp = snapped.toFloat()
+                        prefs.edit().putInt(PanelIconStyleHelper.PREF_ICON_CIRCLE_SIZE, snapped).apply()
+                        updateServiceStyle()
+                    },
+                    valueRange = PanelIconStyleHelper.MIN_ICON_CIRCLE_SIZE_DP.toFloat()..PanelIconStyleHelper.MAX_ICON_CIRCLE_SIZE_DP.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = activeAccent,
+                        activeTrackColor = activeAccent
+                    ),
+                    modifier = Modifier.testTag("slider_icon_circle_size")
+                )
 
                 HorizontalDivider(color = Color(0xFF334155), thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
 
