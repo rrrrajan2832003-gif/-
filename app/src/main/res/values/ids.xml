@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Word selection toolbar action button IDs -->
+    <item name="btn_inline_ocr_copy" type="id" />
+    <item name="btn_inline_word_speak" type="id" />
+    <item name="btn_inline_word_translate" type="id" />
+    <item name="btn_inline_word_search" type="id" />
+    <item name="btn_inline_word_save_full" type="id" />
+    <item name="btn_inline_word_ai_mode" type="id" />
+    <item name="btn_inline_word_floating_browser" type="id" />
+    <item name="btn_inline_word_chatgpt" type="id" />
+    <item name="btn_inline_word_share" type="id" />
+    <item name="btn_inline_word_full_translate" type="id" />
+    <item name="btn_inline_word_lens" type="id" />
+    <item name="btn_inline_word_copy_image" type="id" />
+
+    <!-- Cutout box toolbar action button IDs -->
+    <item name="btn_cutout_copy_text" type="id" />
+    <item name="btn_cutout_speak" type="id" />
+    <item name="btn_cutout_translate" type="id" />
+    <item name="btn_cutout_visual_search" type="id" />
+    <item name="btn_cutout_save" type="id" />
+    <item name="btn_cutout_ai_mode" type="id" />
+    <item name="btn_cutout_floating_browser" type="id" />
+    <item name="btn_cutout_chatgpt" type="id" />
+    <item name="btn_cutout_share" type="id" />
+    <item name="btn_cutout_full_translate" type="id" />
+    <item name="btn_cutout_lens" type="id" />
+    <item name="btn_cutout_copy_image" type="id" />
+</resources>

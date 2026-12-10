@@ -1,0 +1,79 @@
+package com.example
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import com.example.database.ClipEntry
+import com.example.database.SmartDotDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Shared deduplicating global clipboard capture helper used by both [FloatingService] and
+ * [SmartDotAccessibilityService] so copied items from any app are saved cleanly into Room
+ * without duplicate rows or excessive Android 13+ clipboard-read notifications.
+ */
+object ClipboardSyncHelper {
+
+    @Volatile
+    private var lastObservedTimestampMs: Long = -1L
+
+    @Volatile
+    private var lastCapturedText: String? = null
+
+    fun captureIfNew(
+        context: Context,
+        clipboardManager: ClipboardManager?,
+        scope: CoroutineScope,
+        requireTimestampChange: Boolean = false,
+        shouldSkipEcho: ((String) -> Boolean)? = null
+    ): Boolean {
+        if (clipboardManager == null) return false
+
+        val clipTimestamp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { clipboardManager.primaryClipDescription?.timestamp ?: -1L }.getOrDefault(-1L)
+        } else {
+            -1L
+        }
+
+        if (requireTimestampChange) {
+            if (clipTimestamp <= 0L || clipTimestamp == lastObservedTimestampMs) {
+                return false
+            }
+        } else if (clipTimestamp > 0L && clipTimestamp == lastObservedTimestampMs) {
+            return false
+        }
+
+        val clip = runCatching { clipboardManager.primaryClip }.getOrNull() ?: return false
+        if (clip.itemCount <= 0) return false
+
+        val text = clip.getItemAt(0)?.text?.toString() ?: ""
+        if (clipTimestamp > 0L) {
+            lastObservedTimestampMs = clipTimestamp
+        }
+
+        if (text.isBlank() || text.length >= 500) return false
+        if (shouldSkipEcho?.invoke(text) == true) return false
+        if (text == lastCapturedText) return false
+
+        lastCapturedText = text
+        val appContext = context.applicationContext ?: context
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val dao = SmartDotDatabase.getDatabase(appContext).smartDotDao()
+                val latest = dao.getLatestClip()
+                if (latest?.text != text) {
+                    dao.insertClip(ClipEntry(text = text))
+                }
+            }
+        }
+        return true
+    }
+
+    internal fun resetForTest() {
+        lastObservedTimestampMs = -1L
+        lastCapturedText = null
+    }
+}
