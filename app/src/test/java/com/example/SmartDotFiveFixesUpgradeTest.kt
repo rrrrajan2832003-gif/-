@@ -73,17 +73,26 @@ class SmartDotFiveFixesUpgradeTest {
     }
 
     @Test
-    fun `Upgrade 1a - Minimal White is strict default and all 11 icon styles style both Sidebar Panel and Text Copy Toolbar`() {
+    fun `Upgrade 1a - Quick Settings is strict default and all 14 icon styles style both Sidebar Panel and Text Copy Toolbar`() {
         val prefs = appContext.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
-        assertEquals("Minimal White", PanelIconStyleHelper.DEFAULT_STYLE)
-        assertEquals("Minimal White", PanelIconStyleHelper.getSelectedStyle(appContext))
-        assertEquals(11, PanelIconStyleHelper.ICON_STYLES.size)
+        assertEquals("Quick Settings", PanelIconStyleHelper.DEFAULT_STYLE)
+        assertEquals("Quick Settings", PanelIconStyleHelper.getSelectedStyle(appContext))
+        assertEquals(Color.parseColor("#38284E"), PanelIconStyleHelper.getPreviewSwatchColor("Quick Settings", Color.CYAN))
+        val pureLiquidBg = PanelIconStyleHelper.buildPanelBackground("Pure Liquid", Color.CYAN, 2.0f)
+        assertTrue(
+            "Pure Liquid panel glass must remain ultra-transparent",
+            pureLiquidBg.colors?.all { Color.alpha(it) <= 40 } == true
+        )
+        assertEquals(14, PanelIconStyleHelper.ICON_STYLES.size)
         listOf(
-            "Minimal White",
-            "Pure White",
-            "Prism 3D Bevel",
+            "Quick Settings",
+            "Pure Liquid",
+            "Chrome Metallic",
+            "Sapphire Gloss",
+            "Vibrant Duo-Tone",
+            "Neo Glow",
             "Chrome Gloss Circle",
-            "3D Ceramic Pop",
+            "Aurora Crystal",
             "Solar Neon Ring",
             "Neon Glow Icons",
             "Duo-Tone Vibrant",
@@ -95,9 +104,12 @@ class SmartDotFiveFixesUpgradeTest {
             assertTrue("Missing style $expected in ALL_STYLES", PanelIconStyleHelper.ALL_STYLES.contains(expected))
         }
         listOf(
+            "3D Ceramic Pop",
+            "Minimal White",
+            "Pure White",
+            "Prism 3D Bevel",
             "Glossy Shine Icons",
             "3D Glass Icons",
-            "Quick Settings",
             "Neon Cyber",
             "Minimal Floating Pill"
         ).forEach { removed ->
@@ -128,7 +140,7 @@ class SmartDotFiveFixesUpgradeTest {
             ).apply { isAccessible = true }
 
             val panel = LinearLayout(appContext)
-            PanelIconStyleHelper.ICON_STYLES.forEach { style ->
+            PanelIconStyleHelper.ALL_STYLES.forEach { style ->
                 prefs.edit().putString("icon_pack", style).commit()
                 service.refreshInMemoryCaches()
                 applyPanelMethod.invoke(service, panel, style, Color.CYAN, 2.0f)
@@ -137,6 +149,13 @@ class SmartDotFiveFixesUpgradeTest {
                 val tile = createItemMethod.invoke(service, "floating_browser", Color.CYAN, 2.0f, 70f, 3, false) as View
                 assertEquals("shortcut_tile_${style}_floating_browser", tile.tag)
                 assertNotNull(tile.background)
+                val circleContainer = tile.findViewWithTag<View>("shortcut_icon_circle_floating_browser")
+                assertNotNull(circleContainer)
+                if (PanelIconStyleHelper.isBareIconStyle(style) || PanelIconStyleHelper.isRoundedSquareOutlineStyle(style)) {
+                    assertEquals(null, circleContainer.background)
+                } else {
+                    assertNotNull("Circular ring background expected for $style", circleContainer.background)
+                }
 
                 overlayCtrl.showCopyOverlay(
                     nodes = emptyList(),
@@ -153,9 +172,15 @@ class SmartDotFiveFixesUpgradeTest {
                 val cutoutBar = root.findViewById<LinearLayout>(R.id.inline_cutout_action_bar)
                 assertEquals("word_toolbar_panel_$style", wordBar.tag)
                 assertEquals("cutout_toolbar_panel_$style", cutoutBar.tag)
+                val copyBtn = wordBar.findViewWithTag<ImageButton>("toolbar_action_copy")
                 val speakBtn = wordBar.findViewWithTag<ImageButton>("toolbar_action_speak")
+                assertNotNull("Expected toolbar_action_copy for $style", copyBtn)
                 assertNotNull("Expected toolbar_action_speak for $style", speakBtn)
                 assertNotNull("Toolbar button background must be styled for $style", speakBtn.background)
+                assertEquals("Copy button width must match Speak button for $style", speakBtn.layoutParams.width, copyBtn.layoutParams.width)
+                assertEquals("Copy button height must match Speak button for $style", speakBtn.layoutParams.height, copyBtn.layoutParams.height)
+                assertEquals("Copy button colorFilter must match Speak button for $style", speakBtn.colorFilter, copyBtn.colorFilter)
+
                 overlayCtrl.dismiss()
             }
         } finally {
@@ -181,11 +206,14 @@ class SmartDotFiveFixesUpgradeTest {
         composeRule.waitForIdle()
 
         listOf(
-            "Minimal White",
-            "Pure White",
-            "Prism 3D Bevel",
+            "Quick Settings",
+            "Pure Liquid",
+            "Chrome Metallic",
+            "Sapphire Gloss",
+            "Vibrant Duo-Tone",
+            "Neo Glow",
             "Chrome Gloss Circle",
-            "3D Ceramic Pop",
+            "Aurora Crystal",
             "Solar Neon Ring",
             "Neon Glow Icons",
             "Duo-Tone Vibrant",

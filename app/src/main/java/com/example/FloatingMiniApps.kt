@@ -265,6 +265,48 @@ object FloatingMiniApps {
             if (cur && !cur.paused && !cur.ended) {
                 window.__smartDotYtShouldKeepPlaying = true;
             }
+            if (!window.__smartDotYtBoundsInstalled) {
+                window.__smartDotYtBoundsInstalled = true;
+                var reportBounds = function() {
+                    try {
+                        if (!window.SmartDotYtBoundsBridge) return;
+                        var url = (window.location && window.location.href) || '';
+                        var isWatch = url.indexOf('/watch') !== -1 || url.indexOf('/shorts/') !== -1 || url.indexOf('youtu.be/') !== -1;
+                        var el = isWatch ? document.querySelector('#player-container-id, #movie_player, ytd-player, ytm-player, .player-container, video.html5-main-video') : null;
+                        if (!el) {
+                            window.SmartDotYtBoundsBridge.onPlayerBounds(false, 0, -1);
+                            return;
+                        }
+                        var r = el.getBoundingClientRect();
+                        var vw = Math.max(window.innerWidth || 0, 1);
+                        var visible = r && r.width > 40 && r.height > 40 && r.bottom > 24 && r.top < (window.innerHeight || 1000);
+                        window.SmartDotYtBoundsBridge.onPlayerBounds(!!visible, r.top / vw, r.bottom / vw);
+                    } catch (e) {}
+                };
+                window.__smartDotReportYtBounds = reportBounds;
+                var boundsTimer = null;
+                var scheduleBounds = function() {
+                    if (boundsTimer) return;
+                    boundsTimer = setTimeout(function() {
+                        boundsTimer = null;
+                        reportBounds();
+                    }, 80);
+                };
+                window.addEventListener('scroll', scheduleBounds, true);
+                window.addEventListener('resize', scheduleBounds, true);
+                try {
+                    new MutationObserver(scheduleBounds).observe(document.documentElement || document.body, {
+                        childList: true,
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ['src', 'style', 'class']
+                    });
+                } catch (e) {}
+                setTimeout(reportBounds, 60);
+                setTimeout(reportBounds, 350);
+            } else if (window.__smartDotReportYtBounds) {
+                window.__smartDotReportYtBounds();
+            }
         })();
     """.trimIndent()
 
@@ -3891,18 +3933,37 @@ object FloatingMiniApps {
         var canStartSwipeDown: () -> Boolean = { true }
         var onSwipeDownMinimize: (() -> Unit)? = null
         var onMiniTapExpand: (() -> Unit)? = null
+        @Volatile var hasActivePlayerBounds: Boolean = false
+        @Volatile var playerTopPx: Float = 0f
+        @Volatile var playerBottomPx: Float = -1f
 
         private var downX = 0f
         private var downY = 0f
         private var trackingDown = false
         private val triggerThreshold = dp(context, 40f).toFloat()
 
+        fun isTouchInsideVideoPlayerBounds(touchY: Float): Boolean {
+            if (isMiniMode) return false
+            if (hasActivePlayerBounds) {
+                return playerBottomPx > playerTopPx + dp(context, 24f) &&
+                    touchY >= playerTopPx &&
+                    touchY <= playerBottomPx
+            }
+            if (!canStartSwipeDown()) return false
+            val maxFallbackH = if (width > 0) {
+                (width * 9f / 16f).coerceAtMost(height * 0.42f)
+            } else {
+                dp(context, 200f).toFloat()
+            }
+            return touchY in 0f..maxFallbackH
+        }
+
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.x
                     downY = ev.y
-                    trackingDown = !isMiniMode && (downY <= height * 0.58f || canStartSwipeDown())
+                    trackingDown = isTouchInsideVideoPlayerBounds(downY)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (trackingDown && !isMiniMode) {
@@ -3920,6 +3981,15 @@ object FloatingMiniApps {
                 }
             }
             return super.onInterceptTouchEvent(ev)
+        }
+    }
+
+    private class YouTubePlayerBoundsBridge(
+        private val onBounds: (visible: Boolean, topNorm: Float, bottomNorm: Float) -> Unit
+    ) {
+        @JavascriptInterface
+        fun onPlayerBounds(visible: Boolean, topNorm: Float, bottomNorm: Float) {
+            onBounds(visible, topNorm, bottomNorm)
         }
     }
 
@@ -4105,6 +4175,25 @@ object FloatingMiniApps {
                 setOnTouchListener(null)
                 isNestedScrollingEnabled = true
                 overScrollMode = View.OVER_SCROLL_NEVER
+                addJavascriptInterface(
+                    YouTubePlayerBoundsBridge { visible, topNorm, bottomNorm ->
+                        post {
+                            playerContainer.hasActivePlayerBounds = true
+                            if (visible) {
+                                val vw = width.toFloat().coerceAtLeast(1f)
+                                playerContainer.playerTopPx = (topNorm * vw).coerceAtLeast(0f)
+                                playerContainer.playerBottomPx = (bottomNorm * vw).coerceAtLeast(0f)
+                            } else {
+                                playerContainer.playerTopPx = 0f
+                                playerContainer.playerBottomPx = -1f
+                            }
+                        }
+                    },
+                    "SmartDotYtBoundsBridge"
+                )
+                setOnScrollChangeListener { _, _, _, _, _ ->
+                    evaluateJavascript("if(window.__smartDotReportYtBounds)window.__smartDotReportYtBounds();", null)
+                }
                 webViewClient = object : WebViewClient() {
                     @Deprecated("Deprecated in Java")
                     override fun shouldInterceptRequest(view: WebView?, url: String?): WebResourceResponse? {
@@ -4340,7 +4429,11 @@ object FloatingMiniApps {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
-                canStartSwipeDown = { webView.scrollY <= 4 }
+                canStartSwipeDown = {
+                    isYouTubeVideoUrl(webView.url) &&
+                        webView.url?.contains("results?search_query=") != true &&
+                        webView.scrollY <= 4
+                }
                 onSwipeDownMinimize = { enterMiniPlayer() }
                 onMiniTapExpand = { expandFromMiniPlayer() }
                 addView(webView)
@@ -4537,13 +4630,15 @@ object FloatingMiniApps {
         (function() {
             var ignoredTerms = [
                 'aha music', 'aha-music', 'identify songs', 'song identifier', 'browser', 'extension',
-                'microphone', 'listening', 'start', 'privacy', 'cookie', 'download', 'chrome',
+                'microphone', 'listening', 'start', 'stop', 'privacy', 'cookie', 'download', 'chrome',
                 'firefox', 'edge', 'pricing', 'upgrade', 'subscribe', 'sign in', 'log in',
                 'what song is this', 'search a song', 'play, sing, or hum', 'sing, or hum',
                 'try again', 'hum to search', 'google', 'skip to main', 'filters',
                 'music recognition', 'click to identify', 'recognize music', 'no result',
                 'not found', 'couldn\'t recognize', 'sample song', 'demo', 'example',
-                'how it works', 'faq', 'powered by', 'acrcloud', 'advertisement'
+                'how it works', 'faq', 'powered by', 'acrcloud', 'advertisement',
+                'view details', 'song details', 'track details', 'listen on', 'release date',
+                'confidence', 'record', 'tap to record', 'click to record'
             ];
             var adBlockedTokens = [
                 'extension', 'chrome', 'firefox', 'edge', 'download', 'install', 'pricing',
@@ -4553,11 +4648,19 @@ object FloatingMiniApps {
             ];
             function isIgnoredText(t) {
                 var low = (t || '').trim().toLowerCase();
-                if (low.length < 2 || low.length > 96) return true;
+                if (low.length < 2 || low.length > 110) return true;
+                if (/^\d{1,2}:\d{2}$/.test(low) || /^\d+%$/.test(low)) return true;
                 for (var i = 0; i < ignoredTerms.length; i++) {
-                    if (low.indexOf(ignoredTerms[i]) !== -1) return true;
+                    if (low === ignoredTerms[i] || low.indexOf(ignoredTerms[i]) !== -1) return true;
                 }
                 return false;
+            }
+            function cleanSongQuery(raw) {
+                return (raw || '')
+                    .replace(/\s*[-–—|•]+\s*/g, ' ')
+                    .replace(/\s*\/\s*/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
             }
             function isAdOrPromoElement(el) {
                 if (!el) return true;
@@ -4583,62 +4686,89 @@ object FloatingMiniApps {
                 var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
                 return !!(r && r.width >= 20 && r.height >= 20);
             }
+            function isStopOrActiveControl(el) {
+                if (!el) return false;
+                var label = ((el.textContent || '') + ' ' + (el.getAttribute && el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
+                return label.indexOf('stop') !== -1 || label.indexOf('listening') !== -1 || label.indexOf('recording') !== -1 || label.indexOf('analyzing') !== -1;
+            }
+            function isListeningActive() {
+                var nodes = document.querySelectorAll('button, [role="button"], .btn, #record, #recordBtn, .record-btn, [id*="status" i], [class*="status" i]');
+                for (var i = 0; i < nodes.length; i++) {
+                    var n = nodes[i];
+                    if (isAdOrPromoElement(n) || !isVisibleControl(n)) continue;
+                    var txt = ((n.textContent || '') + ' ' + (n.getAttribute && n.getAttribute('aria-label') || '')).toLowerCase();
+                    if (txt.indexOf('stop') !== -1 || txt.indexOf('recording') !== -1 || txt.indexOf('listening') !== -1 || txt.indexOf('analyzing') !== -1) {
+                        return true;
+                    }
+                }
+                return false;
+            }
             function collectPreExistingTitles() {
                 var map = {};
-                var nodes = document.querySelectorAll('h1, h2, h3, h4, .song-title, .track-title, .result-title, .song-name, .track-name, [class*="title"], [class*="song"], [class*="track"]');
+                var nodes = document.querySelectorAll('h1, h2, h3, h4, h5, .song-title, .track-title, .result-title, .song-name, .track-name, [class*="title"], [class*="song"], [class*="track"]');
                 for (var i = 0; i < nodes.length; i++) {
                     var txt = (nodes[i].textContent || '').trim();
                     if (txt) map[txt] = true;
                 }
                 return map;
             }
+            function triggerClick(el) {
+                try { el.click(); } catch (_) {}
+                try {
+                    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                } catch (_) {}
+            }
             window.__smartDotForceTapListen = function() {
                 if (!window.__smartDotPreListenTexts) {
                     window.__smartDotPreListenTexts = collectPreExistingTitles();
+                }
+                window.__smartDotResultEmitted = false;
+                if (isListeningActive()) {
+                    window.__smartDotListenTriggeredAt = window.__smartDotListenTriggeredAt || Date.now();
+                    return true;
                 }
                 var selectors = [
                     '#record',
                     '#recordBtn',
                     '.record-btn',
+                    '[data-action="record"]',
                     'button[id*="record" i]',
                     'button[class*="record" i]',
+                    '[role="button"][class*="record" i]',
                     'button[class*="mic" i]',
                     '[role="button"][class*="mic" i]',
+                    'button[aria-label*="record" i]',
                     'button[aria-label*="identify" i]',
                     'button[aria-label*="microphone" i]',
                     'button[aria-label*="Search a song" i]',
                     'button[aria-label*="Listen" i]',
-                    'button[aria-label*="record" i]',
                     'button[class*="listen" i]'
                 ];
                 for (var s = 0; s < selectors.length; s++) {
                     var el = document.querySelector(selectors[s]);
-                    if (el && !isAdOrPromoElement(el) && isVisibleControl(el)) {
-                        try {
-                            window.__smartDotListenTriggeredAt = Date.now();
-                            el.click();
-                        } catch (_) {}
+                    if (el && !isAdOrPromoElement(el) && isVisibleControl(el) && !isStopOrActiveControl(el)) {
+                        window.__smartDotListenTriggeredAt = window.__smartDotListenTriggeredAt || Date.now();
+                        triggerClick(el);
                         if (window.SmartDotSongBridge) {
                             window.SmartDotSongBridge.onListeningState('Listening to music audio...');
                         }
                         return true;
                     }
                 }
-                var allButtons = document.querySelectorAll('button, [role="button"]');
+                var allButtons = document.querySelectorAll('button, [role="button"], .btn, a.btn, [onclick]');
                 for (var b = 0; b < allButtons.length; b++) {
                     var btn = allButtons[b];
-                    if (isAdOrPromoElement(btn) || !isVisibleControl(btn)) continue;
-                    var label = ((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || '')).toLowerCase();
-                    if (label.indexOf('search a song') !== -1 ||
+                    if (isAdOrPromoElement(btn) || !isVisibleControl(btn) || isStopOrActiveControl(btn)) continue;
+                    var label = ((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || '')).toLowerCase();
+                    if (label.indexOf('record') !== -1 ||
+                        label.indexOf('search a song') !== -1 ||
                         label.indexOf('hum a song') !== -1 ||
                         label.indexOf('identify') !== -1 ||
                         label.indexOf('listen') !== -1 ||
-                        label.indexOf('record') !== -1 ||
+                        label.indexOf('start') !== -1 ||
                         label.indexOf('mic') !== -1) {
-                        try {
-                            window.__smartDotListenTriggeredAt = Date.now();
-                            btn.click();
-                        } catch (_) {}
+                        window.__smartDotListenTriggeredAt = window.__smartDotListenTriggeredAt || Date.now();
+                        triggerClick(btn);
                         if (window.SmartDotSongBridge) {
                             window.SmartDotSongBridge.onListeningState('Listening to music audio...');
                         }
@@ -4654,42 +4784,84 @@ object FloatingMiniApps {
             window.__smartDotSongObserverInstalled = true;
             window.__smartDotPreListenTexts = collectPreExistingTitles();
             window.__smartDotListenTriggeredAt = 0;
-            var autoTapped = false;
+            window.__smartDotResultEmitted = false;
+            var tapAttempts = 0;
             function tryTapListen() {
-                if (autoTapped) return;
-                if (window.__smartDotForceTapListen()) {
-                    autoTapped = true;
+                if (window.__smartDotResultEmitted || isListeningActive() || tapAttempts >= 8) return;
+                tapAttempts++;
+                window.__smartDotForceTapListen();
+            }
+            function emitIdentifiedSong(rawSong) {
+                if (window.__smartDotResultEmitted) return false;
+                var clean = cleanSongQuery(rawSong);
+                if (!clean || clean.length < 2 || isIgnoredText(clean)) return false;
+                window.__smartDotResultEmitted = true;
+                if (window.SmartDotSongBridge) {
+                    window.SmartDotSongBridge.onSongIdentified(clean);
                 }
+                return true;
+            }
+            function extractFromViewDetailsAnchor() {
+                var preMap = window.__smartDotPreListenTexts || {};
+                var actionEls = document.querySelectorAll('a, button, span, div, p');
+                for (var i = 0; i < actionEls.length; i++) {
+                    var el = actionEls[i];
+                    var txt = (el.textContent || '').trim().toLowerCase();
+                    if (txt !== 'view details' && txt !== 'song details' && txt !== 'track details') continue;
+                    var card = el.parentElement;
+                    var depth = 0;
+                    while (card && depth < 4) {
+                        var headings = card.querySelectorAll('h1, h2, h3, h4, h5, h6, strong, b, .song-title, .track-title, .title, p, div');
+                        for (var h = 0; h < headings.length; h++) {
+                            var candEl = headings[h];
+                            if (candEl === el || candEl.contains(el)) continue;
+                            if (isAdOrPromoElement(candEl)) continue;
+                            var raw = (candEl.textContent || '').replace(/\s+/g, ' ').trim();
+                            if (!raw || preMap[raw] || isIgnoredText(raw)) continue;
+                            if (raw.length >= 2 && raw.length <= 100) {
+                                var artistEl = card.querySelector('.song-artist, .artist-name, [class*="artist"]');
+                                var artistRaw = (artistEl && candEl !== artistEl && !isAdOrPromoElement(artistEl))
+                                    ? (artistEl.textContent || '').trim() : '';
+                                var combined = (artistRaw && !isIgnoredText(artistRaw) && raw.toLowerCase().indexOf(artistRaw.toLowerCase()) === -1)
+                                    ? (raw + ' ' + artistRaw) : raw;
+                                if (emitIdentifiedSong(combined)) return true;
+                            }
+                        }
+                        card = card.parentElement;
+                        depth++;
+                    }
+                }
+                return false;
             }
             function scanSongResult() {
-                if (!window.__smartDotListenTriggeredAt) return false;
-                if (Date.now() - window.__smartDotListenTriggeredAt < 1800) return false;
+                if (window.__smartDotResultEmitted) return true;
+                if (!window.__smartDotListenTriggeredAt && !isListeningActive()) return false;
+                if (window.__smartDotListenTriggeredAt && Date.now() - window.__smartDotListenTriggeredAt < 1800) return false;
+                if (extractFromViewDetailsAnchor()) return true;
                 var nodes = document.querySelectorAll(
                     '.song-title, .track-title, .result-title, .song-name, .track-name, ' +
                     '[class*="song-name"], [class*="track-name"], [class*="songTitle"], [class*="trackTitle"], ' +
+                    '[class*="result"] h1, [class*="result"] h2, [class*="result"] h3, [class*="result"] h4, ' +
                     '[data-attrid="title"] span, [data-attrid*="song"] .PZPZlf, .SPZz6b h2'
                 );
                 var preMap = window.__smartDotPreListenTexts || {};
                 for (var i = 0; i < nodes.length; i++) {
                     var node = nodes[i];
                     if (isAdOrPromoElement(node) || !isVisibleControl(node)) continue;
-                    var txt = (node.textContent || '').trim();
+                    var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
                     if (txt && !preMap[txt] && !isIgnoredText(txt)) {
                         var card = node.closest ? (node.closest('[class*="result"], [class*="song"], [class*="track"], .card, section, div') || node.parentElement) : node.parentElement;
                         var artistEl = card ? card.querySelector('.song-artist, .artist-name, [class*="artist"], [data-attrid*="artist"] .LrzXr') : null;
                         var artist = (artistEl && !isAdOrPromoElement(artistEl)) ? (artistEl.textContent || '').trim() : '';
-                        var full = (artist && !isIgnoredText(artist) && txt.indexOf(artist) === -1)
+                        var full = (artist && !isIgnoredText(artist) && txt.toLowerCase().indexOf(artist.toLowerCase()) === -1)
                             ? (txt + ' ' + artist) : txt;
-                        if (window.SmartDotSongBridge) {
-                            window.SmartDotSongBridge.onSongIdentified(full);
-                        }
-                        return true;
+                        if (emitIdentifiedSong(full)) return true;
                     }
                 }
                 return false;
             }
             tryTapListen();
-            setTimeout(tryTapListen, 80);
+            setTimeout(tryTapListen, 120);
             try {
                 var mo = new MutationObserver(function() {
                     tryTapListen();
@@ -4700,7 +4872,7 @@ object FloatingMiniApps {
             setInterval(function() {
                 tryTapListen();
                 scanSongResult();
-            }, 450);
+            }, 500);
         })();
     """.trimIndent()
 

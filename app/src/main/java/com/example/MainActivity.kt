@@ -1129,9 +1129,9 @@ fun SmartDotScreen(
                                     )
                                 )
                                 val cardCorner = when (styleOpt) {
-                                    "Soft Pastel Pill", "Chrome Gloss Circle" -> 24.dp
-                                    "Bold Sharp Outline" -> 8.dp
-                                    "Liquid Glass", "3D Ceramic Pop", "Prism 3D Bevel" -> 16.dp
+                                    "Soft Pastel Pill", "Chrome Gloss Circle", "Quick Settings" -> 24.dp
+                                    "Bold Sharp Outline", "Cyber Outline" -> 8.dp
+                                    "Pure Liquid", "Liquid Glass", "Aurora Crystal", "Sapphire Gloss", "Chrome Metallic", "Vibrant Duo-Tone" -> 16.dp
                                     else -> 12.dp
                                 }
                                 Row(
@@ -1164,8 +1164,8 @@ fun SmartDotScreen(
                                             .clip(CircleShape)
                                             .background(previewTint)
                                             .border(
-                                                width = if (styleOpt == "Minimal White" || styleOpt == "Pure White") 1.dp else 0.dp,
-                                                color = Color(0xFF64748B),
+                                                width = if (styleOpt == "Chrome Metallic" || styleOpt == "Pure Liquid" || styleOpt == "Aurora Crystal" || styleOpt == "Quick Settings") 1.dp else 0.dp,
+                                                color = if (styleOpt == "Quick Settings") Color(0xFF9F86D9) else Color(0xFF64748B),
                                                 shape = CircleShape
                                             )
                                     )
@@ -2341,7 +2341,7 @@ fun SmartDotScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Question Box 2 (Floating Google AI)",
+                                text = "Question Box (Floating Google AI)",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFF8FAFC),
@@ -2362,7 +2362,7 @@ fun SmartDotScreen(
                             ) {
                                 Icon(
                                     imageVector = if (showQuestionBox2) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                    contentDescription = if (showQuestionBox2) "Hide Question Box 2" else "Show Question Box 2",
+                                    contentDescription = if (showQuestionBox2) "Hide Question Box" else "Show Question Box",
                                     tint = if (showQuestionBox2) parsedAccentColor else Color(0xFF64748B)
                                 )
                             }
@@ -2463,7 +2463,7 @@ fun SmartDotScreen(
                 }
 
                 PresetButtonEditorCard(
-                    title = "Box 2 - Button 1",
+                    title = "Question Box - Button 1",
                     promptValue = box2Preset1,
                     onPromptChange = { updated ->
                         box2Preset1 = updated
@@ -2480,7 +2480,7 @@ fun SmartDotScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 PresetButtonEditorCard(
-                    title = "Box 2 - Button 2",
+                    title = "Question Box - Button 2",
                     promptValue = box2Preset2,
                     onPromptChange = { updated ->
                         box2Preset2 = updated
@@ -2497,7 +2497,7 @@ fun SmartDotScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 PresetButtonEditorCard(
-                    title = "Box 2 - Button 3",
+                    title = "Question Box - Button 3",
                     promptValue = box2Preset3,
                     onPromptChange = { updated ->
                         box2Preset3 = updated

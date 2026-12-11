@@ -34,7 +34,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
@@ -771,15 +770,21 @@ object FloatingMediaFilesHelper {
                 )
                 setBackgroundColor(Color.BLACK)
             }
-            val videoView = VideoView(context).apply {
+            val textureVideoView = FloatingGalleryMusicHelper.FloatingTextureVideoView(
+                context = context,
+                textureTag = "fw_media_video_texture"
+            ).apply {
                 tag = "fw_media_video_view"
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     Gravity.CENTER
                 )
+                shouldAbortPlayback = {
+                    isReleased || managed.isMinimized || videoPlayerView.visibility != View.VISIBLE
+                }
             }
-            videoHost.addView(videoView)
+            videoHost.addView(textureVideoView)
 
             val videoSeekBar = SeekBar(context).apply {
                 tag = "fw_video_seekbar"
@@ -1036,9 +1041,7 @@ object FloatingMediaFilesHelper {
             docViewerView.addView(docScroll)
 
             fun stopVideoAudioCompletely() {
-                runCatching { videoView.setOnPreparedListener(null) }
-                runCatching { videoView.pause() }
-                runCatching { videoView.stopPlayback() }
+                textureVideoView.stopAndRelease()
                 runCatching { activeVideoPlayer?.setVolume(0f, 0f) }
                 runCatching {
                     if (activeVideoPlayer?.isPlaying == true) {
@@ -1160,25 +1163,18 @@ object FloatingMediaFilesHelper {
                         isVideoMuted = false
                         btnVideoMute.text = "🔊 Sound"
                         btnVideoPlayPause.text = "⏸ Pause"
-                        videoView.setOnPreparedListener { mp ->
-                            if (isReleased || managed.isMinimized || videoPlayerView.visibility != View.VISIBLE) {
-                                runCatching {
-                                    mp.stop()
-                                    mp.release()
-                                }
-                                activeVideoPlayer = null
-                                return@setOnPreparedListener
+                        textureVideoView.playUri(
+                            uri = item.uri,
+                            muted = false,
+                            onPrepared = { mp ->
+                                activeVideoPlayer = mp
+                                mp.isLooping = false
+                                videoSeekBar.max = mp.duration.coerceAtLeast(1)
+                            },
+                            onError = {
+                                Toast.makeText(context, "Cannot play video ${item.displayName}", Toast.LENGTH_SHORT).show()
                             }
-                            activeVideoPlayer = mp
-                            mp.isLooping = false
-                            videoSeekBar.max = mp.duration.coerceAtLeast(1)
-                            videoView.start()
-                        }
-                        videoView.setOnErrorListener { _, _, _ ->
-                            Toast.makeText(context, "Cannot play video ${item.displayName}", Toast.LENGTH_SHORT).show()
-                            true
-                        }
-                        videoView.setVideoURI(item.uri)
+                        )
                     }
                     MediaFileType.AUDIO -> {
                         val audioFromFolder = currentFolderItems.filter { it.fileType == MediaFileType.AUDIO }
@@ -1557,23 +1553,22 @@ object FloatingMediaFilesHelper {
             })
 
             btnVideoPlayPause.setOnClickListener {
-                if (videoView.isPlaying) {
-                    videoView.pause()
+                if (textureVideoView.isPlaying) {
+                    textureVideoView.pause()
                     btnVideoPlayPause.text = "▶ Play"
                 } else {
-                    videoView.start()
+                    textureVideoView.start()
                     btnVideoPlayPause.text = "⏸ Pause"
                 }
             }
             btnVideoMute.setOnClickListener {
                 isVideoMuted = !isVideoMuted
-                val vol = if (isVideoMuted) 0f else 1f
-                runCatching { activeVideoPlayer?.setVolume(vol, vol) }
+                textureVideoView.setMuted(isVideoMuted)
                 btnVideoMute.text = if (isVideoMuted) "🔇 Muted" else "🔊 Sound"
             }
             videoSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (fromUser) runCatching { videoView.seekTo(progress) }
+                    if (fromUser) textureVideoView.seekTo(progress)
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -1584,12 +1579,12 @@ object FloatingMediaFilesHelper {
                 override fun run() {
                     if (isReleased) return
                     runCatching {
-                        if (videoPlayerView.visibility == View.VISIBLE && videoView.duration > 0) {
-                            val pos = videoView.currentPosition
-                            val dur = videoView.duration
-                            videoSeekBar.max = dur
+                        val videoDur = textureVideoView.duration
+                        if (videoPlayerView.visibility == View.VISIBLE && videoDur > 0) {
+                            val pos = textureVideoView.currentPosition
+                            videoSeekBar.max = videoDur
                             videoSeekBar.progress = pos
-                            tvVideoTime.text = "${formatDurationMs(pos.toLong())} / ${formatDurationMs(dur.toLong())}"
+                            tvVideoTime.text = "${formatDurationMs(pos.toLong())} / ${formatDurationMs(videoDur.toLong())}"
                         }
                         val mp = mediaPlayer
                         if (mp != null && mp.duration > 0) {

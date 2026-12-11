@@ -15,8 +15,8 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.view.TextureView
 import android.widget.TextView
-import android.widget.VideoView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -328,7 +328,8 @@ class SmartDotFloatingAppsUpgradeTest {
         // Close menu and verify Image Viewer, Video Player, Audio Player, and Doc Viewer views exist and switch cleanly
         menuBtn.performClick()
         assertNotNull(root.findViewWithTag<View>("fw_media_zoom_image"))
-        assertNotNull(root.findViewWithTag<VideoView>("fw_media_video_view"))
+        assertNotNull(root.findViewWithTag<FloatingGalleryMusicHelper.FloatingTextureVideoView>("fw_media_video_view"))
+        assertNotNull(root.findViewWithTag<TextureView>("fw_media_video_texture"))
         assertNotNull(root.findViewWithTag<View>("fw_video_play_pause"))
         assertNotNull(root.findViewWithTag<View>("fw_video_mute"))
         assertNotNull(root.findViewWithTag<View>("fw_audio_prev"))

@@ -1,6 +1,7 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -8,8 +9,10 @@ import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -25,6 +28,8 @@ import android.util.Size
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -37,7 +42,6 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -959,22 +963,28 @@ object FloatingGalleryMusicHelper {
         thumbnailCache.get(key)?.let { cached ->
             if (!cached.isRecycled) return cached
         }
-        val decoded: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val decoded: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            item.uri.scheme == ContentResolver.SCHEME_CONTENT
+        ) {
             runCatching {
                 context.contentResolver.loadThumbnail(item.uri, Size(sizePx, sizePx), null)
             }.getOrNull()
         } else {
             null
         } ?: if (item.isVideo) {
-            @Suppress("DEPRECATION")
-            runCatching {
-                MediaStore.Video.Thumbnails.getThumbnail(
-                    context.contentResolver,
-                    item.id,
-                    MediaStore.Video.Thumbnails.MINI_KIND,
-                    null
-                )
-            }.getOrNull()
+            extractVideoFrameThumbnail(context, item.uri, sizePx) ?: if (item.id > 0L) {
+                @Suppress("DEPRECATION")
+                runCatching {
+                    MediaStore.Video.Thumbnails.getThumbnail(
+                        context.contentResolver,
+                        item.id,
+                        MediaStore.Video.Thumbnails.MINI_KIND,
+                        null
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
         } else {
             runCatching {
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -998,6 +1008,247 @@ object FloatingGalleryMusicHelper {
             thumbnailCache.put(key, decoded)
         }
         return decoded
+    }
+
+    private fun extractVideoFrameThumbnail(context: Context, uri: Uri, sizePx: Int): Bitmap? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == ContentResolver.SCHEME_FILE && !uri.path.isNullOrBlank()) {
+                mmr.setDataSource(uri.path)
+            } else {
+                mmr.setDataSource(context, uri)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                mmr.getScaledFrameAtTime(
+                    1_000_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    sizePx.coerceAtLeast(96),
+                    sizePx.coerceAtLeast(96)
+                ) ?: mmr.getScaledFrameAtTime(
+                    0L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    sizePx.coerceAtLeast(96),
+                    sizePx.coerceAtLeast(96)
+                )
+            } else {
+                mmr.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
+    /**
+     * TextureView + MediaPlayer video renderer engineered for WindowManager overlays:
+     * unlike SurfaceView/VideoView (which punch black holes in floating overlays),
+     * TextureView composites cleanly inside any floating window with aspect preservation.
+     */
+    internal class FloatingTextureVideoView(
+        context: Context,
+        textureTag: String? = null
+    ) : FrameLayout(context), TextureView.SurfaceTextureListener {
+
+        val textureView = TextureView(context).apply {
+            if (!textureTag.isNullOrBlank()) tag = textureTag
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        }
+
+        private var renderSurface: Surface? = null
+        private var activePlayer: MediaPlayer? = null
+        private var pendingUri: Uri? = null
+        private var pendingMuted: Boolean = false
+        private var pendingOnPrepared: ((MediaPlayer) -> Unit)? = null
+        private var pendingOnError: (() -> Unit)? = null
+        private var videoWidth: Int = 0
+        private var videoHeight: Int = 0
+        var shouldAbortPlayback: (() -> Boolean)? = null
+
+        val isPlaying: Boolean
+            get() = runCatching { activePlayer?.isPlaying == true }.getOrDefault(false)
+
+        val duration: Int
+            get() = runCatching { activePlayer?.duration ?: 0 }.getOrDefault(0)
+
+        val currentPosition: Int
+            get() = runCatching { activePlayer?.currentPosition ?: 0 }.getOrDefault(0)
+
+        init {
+            textureView.surfaceTextureListener = this
+            addView(textureView)
+        }
+
+        private fun updateAspectLayout() {
+            val hostW = width
+            val hostH = height
+            if (hostW <= 0 || hostH <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+            val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
+            val hostAspect = hostW.toFloat() / hostH.toFloat()
+            val (targetW, targetH) = if (videoAspect > hostAspect) {
+                hostW to (hostW / videoAspect).toInt().coerceAtLeast(1)
+            } else {
+                (hostH * videoAspect).toInt().coerceAtLeast(1) to hostH
+            }
+            val lp = (textureView.layoutParams as? LayoutParams) ?: LayoutParams(targetW, targetH, Gravity.CENTER)
+            if (lp.width != targetW || lp.height != targetH) {
+                lp.width = targetW
+                lp.height = targetH
+                lp.gravity = Gravity.CENTER
+                textureView.layoutParams = lp
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            updateAspectLayout()
+        }
+
+        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+            runCatching { renderSurface?.release() }
+            val surface = Surface(st)
+            renderSurface = surface
+            updateAspectLayout()
+            val mp = activePlayer
+            val queuedUri = pendingUri
+            if (mp != null) {
+                runCatching { mp.setSurface(surface) }
+            } else if (queuedUri != null) {
+                startInternal(queuedUri)
+            }
+        }
+
+        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+            updateAspectLayout()
+        }
+
+        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+            runCatching { activePlayer?.setSurface(null) }
+            runCatching { renderSurface?.release() }
+            renderSurface = null
+            return true
+        }
+
+        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+
+        fun playUri(
+            uri: Uri,
+            muted: Boolean = false,
+            onPrepared: ((MediaPlayer) -> Unit)? = null,
+            onError: (() -> Unit)? = null
+        ) {
+            stopAndRelease()
+            pendingUri = uri
+            pendingMuted = muted
+            pendingOnPrepared = onPrepared
+            pendingOnError = onError
+            if (textureView.isAvailable && textureView.surfaceTexture != null) {
+                if (renderSurface == null) {
+                    renderSurface = Surface(textureView.surfaceTexture)
+                }
+                startInternal(uri)
+            }
+        }
+
+        private fun startInternal(uri: Uri) {
+            pendingUri = null
+            val errCb = pendingOnError
+            val prepCb = pendingOnPrepared
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                renderSurface?.let { runCatching { setSurface(it) } }
+                setOnVideoSizeChangedListener { _, vw, vh ->
+                    this@FloatingTextureVideoView.videoWidth = vw
+                    this@FloatingTextureVideoView.videoHeight = vh
+                    post { updateAspectLayout() }
+                }
+                setOnPreparedListener { mp ->
+                    if (shouldAbortPlayback?.invoke() == true) {
+                        runCatching {
+                            mp.setSurface(null)
+                            mp.stop()
+                            mp.release()
+                        }
+                        if (activePlayer === mp) activePlayer = null
+                        return@setOnPreparedListener
+                    }
+                    val vol = if (pendingMuted) 0f else 1f
+                    runCatching { mp.setVolume(vol, vol) }
+                    this@FloatingTextureVideoView.videoWidth = runCatching { mp.videoWidth }.getOrDefault(0)
+                    this@FloatingTextureVideoView.videoHeight = runCatching { mp.videoHeight }.getOrDefault(0)
+                    updateAspectLayout()
+                    prepCb?.invoke(mp)
+                    runCatching { mp.start() }
+                }
+                setOnErrorListener { _, _, _ ->
+                    errCb?.invoke()
+                    true
+                }
+            }
+            activePlayer = player
+            val dataLoaded = runCatching {
+                if (uri.scheme == ContentResolver.SCHEME_FILE && !uri.path.isNullOrBlank()) {
+                    player.setDataSource(uri.path!!)
+                } else {
+                    player.setDataSource(context, uri)
+                }
+                player.prepareAsync()
+                true
+            }.getOrDefault(false)
+            if (!dataLoaded) {
+                runCatching { player.release() }
+                if (activePlayer === player) activePlayer = null
+                errCb?.invoke()
+            }
+        }
+
+        fun start() {
+            runCatching { activePlayer?.start() }
+        }
+
+        fun pause() {
+            runCatching {
+                if (activePlayer?.isPlaying == true) activePlayer?.pause()
+            }
+        }
+
+        fun seekTo(msec: Int) {
+            runCatching { activePlayer?.seekTo(msec) }
+        }
+
+        fun setMuted(muted: Boolean) {
+            pendingMuted = muted
+            val vol = if (muted) 0f else 1f
+            runCatching { activePlayer?.setVolume(vol, vol) }
+        }
+
+        fun stopAndRelease() {
+            pendingUri = null
+            pendingOnPrepared = null
+            pendingOnError = null
+            videoWidth = 0
+            videoHeight = 0
+            val mp = activePlayer
+            activePlayer = null
+            if (mp != null) {
+                runCatching { mp.setOnPreparedListener(null) }
+                runCatching { mp.setOnVideoSizeChangedListener(null) }
+                runCatching { mp.setSurface(null) }
+                runCatching { mp.setVolume(0f, 0f) }
+                runCatching { if (mp.isPlaying) mp.stop() }
+                runCatching { mp.release() }
+            }
+        }
     }
 
     /**
@@ -2159,15 +2410,21 @@ object FloatingGalleryMusicHelper {
                 )
                 setBackgroundColor(Color.BLACK)
             }
-            val videoView = VideoView(context).apply {
+            val textureVideoView = FloatingTextureVideoView(
+                context = context,
+                textureTag = "fw_gallery_video_texture"
+            ).apply {
                 tag = "fw_gallery_video_view"
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     Gravity.CENTER
                 )
+                shouldAbortPlayback = {
+                    isReleased || managed.isMinimized || videoPlayerView.visibility != View.VISIBLE
+                }
             }
-            videoHost.addView(videoView)
+            videoHost.addView(textureVideoView)
 
             val videoSeekBar = SeekBar(context).apply {
                 tag = "fw_gallery_video_seekbar"
@@ -2263,9 +2520,7 @@ object FloatingGalleryMusicHelper {
             })
 
             fun stopGalleryVideoAudioCompletely() {
-                runCatching { videoView.setOnPreparedListener(null) }
-                runCatching { videoView.pause() }
-                runCatching { videoView.stopPlayback() }
+                textureVideoView.stopAndRelease()
                 runCatching { activeVideoPlayer?.setVolume(0f, 0f) }
                 runCatching {
                     if (activeVideoPlayer?.isPlaying == true) {
@@ -2305,24 +2560,17 @@ object FloatingGalleryMusicHelper {
                         isVideoMuted = false
                         btnVideoMute.text = "🔊 Sound"
                         btnVideoPlayPause.text = "⏸ Pause"
-                        videoView.setOnPreparedListener { mp ->
-                            if (isReleased || managed.isMinimized || videoPlayerView.visibility != View.VISIBLE) {
-                                runCatching {
-                                    mp.stop()
-                                    mp.release()
-                                }
-                                activeVideoPlayer = null
-                                return@setOnPreparedListener
+                        textureVideoView.playUri(
+                            uri = item.uri,
+                            muted = false,
+                            onPrepared = { mp ->
+                                activeVideoPlayer = mp
+                                videoSeekBar.max = mp.duration.coerceAtLeast(1)
+                            },
+                            onError = {
+                                Toast.makeText(context, "Cannot play ${item.displayName}", Toast.LENGTH_SHORT).show()
                             }
-                            activeVideoPlayer = mp
-                            videoSeekBar.max = mp.duration.coerceAtLeast(1)
-                            videoView.start()
-                        }
-                        videoView.setOnErrorListener { _, _, _ ->
-                            Toast.makeText(context, "Cannot play ${item.displayName}", Toast.LENGTH_SHORT).show()
-                            true
-                        }
-                        videoView.setVideoURI(item.uri)
+                        )
                     }
                     GalleryFileType.IMAGE -> {
                         showPane(imageViewerView)
@@ -2550,14 +2798,20 @@ object FloatingGalleryMusicHelper {
                     if (item.fileType == GalleryFileType.IMAGE || item.fileType == GalleryFileType.VIDEO) {
                         val cached = thumbnailCache.get(thumbnailCacheKey(item, thumbTargetPx))
                         if (cached != null && !cached.isRecycled) {
+                            holder.iconText.visibility = View.GONE
                             holder.thumbImg.setImageBitmap(cached)
                         } else {
                             holder.thumbImg.setImageBitmap(null)
+                            if (item.fileType == GalleryFileType.VIDEO) {
+                                holder.iconText.text = "🎬"
+                                holder.iconText.visibility = View.VISIBLE
+                            }
                             holder.loadJob = thumbScope.launch {
                                 val bmp = withContext(Dispatchers.IO) {
                                     loadThumbnailBitmap(context, item, thumbTargetPx)
                                 }
                                 if (bmp != null && !isReleased && holder.boundUri == item.uri) {
+                                    holder.iconText.visibility = View.GONE
                                     holder.thumbImg.setImageBitmap(bmp)
                                 }
                             }
@@ -2924,23 +3178,22 @@ object FloatingGalleryMusicHelper {
             btnDocBack.setOnClickListener { showPane(gridRoot) }
 
             btnVideoPlayPause.setOnClickListener {
-                if (videoView.isPlaying) {
-                    videoView.pause()
+                if (textureVideoView.isPlaying) {
+                    textureVideoView.pause()
                     btnVideoPlayPause.text = "▶ Play"
                 } else {
-                    videoView.start()
+                    textureVideoView.start()
                     btnVideoPlayPause.text = "⏸ Pause"
                 }
             }
             btnVideoMute.setOnClickListener {
                 isVideoMuted = !isVideoMuted
-                val vol = if (isVideoMuted) 0f else 1f
-                runCatching { activeVideoPlayer?.setVolume(vol, vol) }
+                textureVideoView.setMuted(isVideoMuted)
                 btnVideoMute.text = if (isVideoMuted) "🔇 Muted" else "🔊 Sound"
             }
             videoSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (fromUser) runCatching { videoView.seekTo(progress) }
+                    if (fromUser) textureVideoView.seekTo(progress)
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -2950,9 +3203,9 @@ object FloatingGalleryMusicHelper {
                 override fun run() {
                     if (isReleased) return
                     runCatching {
-                        if (videoPlayerView.visibility == View.VISIBLE && videoView.duration > 0) {
-                            val pos = videoView.currentPosition
-                            val dur = videoView.duration
+                        val dur = textureVideoView.duration
+                        if (videoPlayerView.visibility == View.VISIBLE && dur > 0) {
+                            val pos = textureVideoView.currentPosition
                             videoSeekBar.max = dur
                             videoSeekBar.progress = pos
                             tvVideoTime.text = "${FloatingMediaFilesHelper.formatDurationMs(pos.toLong())} / ${FloatingMediaFilesHelper.formatDurationMs(dur.toLong())}"

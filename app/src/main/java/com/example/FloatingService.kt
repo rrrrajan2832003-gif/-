@@ -2781,22 +2781,21 @@ class FloatingService : Service() {
         }
 
         val iconPackStyle = cachedIconPackStyle
-        val isStyledTile = iconPackStyle != "Neo Glow"
-        val tileGapDp = if (isStyledTile) 3f else 2f
-        val itemGapPx = (tileGapDp * density).toInt()
+        val isBareIcon = PanelIconStyleHelper.isBareIconStyle(iconPackStyle)
+        val itemGapPx = ((if (isBareIcon) 2f else 3f) * density).toInt()
         val itemLayout = LinearLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 1f
             ).apply {
-                setMargins(itemGapPx, if (isStyledTile) itemGapPx else 0, itemGapPx, if (isStyledTile) itemGapPx else 0)
+                setMargins(itemGapPx, if (isBareIcon) 0 else itemGapPx, itemGapPx, if (isBareIcon) 0 else itemGapPx)
             }
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             tag = "shortcut_tile_${iconPackStyle}_$actionId"
-            val hPadPx = ((if (isStyledTile) 4f else 2f) * density).toInt()
-            val vPadPx = ((if (isStyledTile) 3f else 1f) * density).toInt()
+            val hPadPx = ((if (isBareIcon) 2f else 4f) * density).toInt()
+            val vPadPx = ((if (isBareIcon) 1f else 3f) * density).toInt()
             setPadding(hPadPx, vPadPx, hPadPx, vPadPx)
             background = buildShortcutTileBackground(iconPackStyle, accentColor, isEmpty, density)
             isClickable = true
@@ -2806,7 +2805,8 @@ class FloatingService : Service() {
 
         val maxCircleRoom = if (hideShortcutLabels) (rowHeightDp - 4f).coerceAtLeast(22f) else (rowHeightDp - 16f).coerceAtLeast(20f)
         val configuredCircleDp = (cachedIconCircleSizeDp.toFloat() * colScale).coerceIn(20f, maxCircleRoom)
-        val effectiveIconRoom = (configuredCircleDp * 0.58f).coerceAtLeast(13f).coerceAtMost(iconSizeDp)
+        val baseRoom = (configuredCircleDp * 0.58f).coerceAtLeast(13f).coerceAtMost(iconSizeDp)
+        val effectiveIconRoom = if (isBareIcon) (baseRoom * 1.18f).coerceAtMost(maxIconRoom) else baseRoom
         val iconTint = PanelIconStyleHelper.resolveIconTint(
             style = iconPackStyle,
             accentColor = accentColor,
@@ -2816,6 +2816,7 @@ class FloatingService : Service() {
             style = iconPackStyle,
             isEmpty = isEmpty
         )
+        val hideInnerCircle = isBareIcon || PanelIconStyleHelper.isRoundedSquareOutlineStyle(iconPackStyle)
         val circlePx = (configuredCircleDp * density).toInt()
         val iconCircleBox = FrameLayout(this).apply {
             tag = "shortcut_icon_circle_$actionId"
@@ -2826,13 +2827,17 @@ class FloatingService : Service() {
                     else -> (2 * density).toInt()
                 }
             }
-            background = PanelIconStyleHelper.buildIconBadgeDrawable(
-                style = iconPackStyle,
-                accentColor = accentColor,
-                density = density,
-                isEmpty = isEmpty,
-                isCircularRing = true
-            )
+            background = if (hideInnerCircle) {
+                null
+            } else {
+                PanelIconStyleHelper.buildIconBadgeDrawable(
+                    style = iconPackStyle,
+                    accentColor = accentColor,
+                    density = density,
+                    isEmpty = isEmpty,
+                    isCircularRing = true
+                )
+            }
         }
         val iconImage = ImageView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -2840,12 +2845,27 @@ class FloatingService : Service() {
                 (effectiveIconRoom * density).toInt(),
                 Gravity.CENTER
             )
-            setImageResource(actionIconRes)
             if (isEmpty) {
-                setColorFilter(Color.parseColor("#475569"), PorterDuff.Mode.SRC_IN)
+                PanelIconStyleHelper.applyIconDrawableWithStyle(
+                    imageView = this,
+                    iconRes = actionIconRes,
+                    style = iconPackStyle,
+                    accentColor = accentColor,
+                    iconTint = Color.parseColor("#475569"),
+                    density = density,
+                    isEmpty = true
+                )
                 alpha = 0.55f
             } else {
-                setColorFilter(iconTint, PorterDuff.Mode.SRC_IN)
+                PanelIconStyleHelper.applyIconDrawableWithStyle(
+                    imageView = this,
+                    iconRes = actionIconRes,
+                    style = iconPackStyle,
+                    accentColor = accentColor,
+                    iconTint = iconTint,
+                    density = density,
+                    isEmpty = false
+                )
             }
         }
         iconCircleBox.addView(iconImage)
@@ -2857,6 +2877,9 @@ class FloatingService : Service() {
             )
             text = actionLabel
             setTextColor(labelColor)
+            if (iconPackStyle == "Pure Liquid") {
+                setShadowLayer(2.5f * density, 0f, 1f * density, Color.argb(180, 15, 23, 42))
+            }
             textSize = labelTextSp
             includeFontPadding = false
             setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
@@ -2890,15 +2913,19 @@ class FloatingService : Service() {
         isEmpty: Boolean,
         density: Float
     ): Drawable? {
-        if (iconPackStyle == "Neo Glow") {
-            return getSystemDrawable(android.R.attr.selectableItemBackground)
+        if (PanelIconStyleHelper.isRoundedSquareOutlineStyle(iconPackStyle)) {
+            return PanelIconStyleHelper.buildIconBadgeDrawable(
+                style = iconPackStyle,
+                accentColor = accentColor,
+                density = density,
+                isEmpty = isEmpty,
+                isHighlighted = false,
+                cornerRadiusDp = 12f,
+                isCircularRing = false
+            )
         }
-        return PanelIconStyleHelper.buildIconBadgeDrawable(
-            style = iconPackStyle,
-            accentColor = accentColor,
-            density = density,
-            isEmpty = isEmpty
-        )
+        // Never draw outer square/rounded-rect containers around icons; keep borderless ripple only.
+        return PanelIconStyleHelper.buildBorderlessRippleDrawable(iconPackStyle)
     }
 
     private fun bindCustomShortcutsGrid(popupView: View, accentColor: Int, density: Float) {

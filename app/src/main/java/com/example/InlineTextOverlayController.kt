@@ -1292,7 +1292,7 @@ class InlineTextOverlayController(
                 action = action,
                 accentColor = accentColor,
                 density = density,
-                isCopyAction = (action == SelectionToolbarHelper.ToolbarAction.COPY)
+                isCopyAction = false
             )
         }
     }

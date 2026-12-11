@@ -395,7 +395,8 @@ class SmartDotTwentyFiveUpgradesTest {
         assertTrue(FloatingMiniApps.isAdDomainUrl("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"))
         assertTrue(FloatingMiniApps.isAdDomainUrl("https://securepubads.g.doubleclick.net/tag/js/gpt.js"))
         assertFalse(FloatingMiniApps.isAdDomainUrl("https://www.aha-music.com/identify-songs-music-recognition-online"))
-        assertTrue(FloatingMiniApps.SONG_RECOGNIZER_JS.contains("80"))
+        assertTrue(FloatingMiniApps.SONG_RECOGNIZER_JS.contains("500"))
+        assertTrue(FloatingMiniApps.SONG_RECOGNIZER_JS.contains("view details"))
 
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val fwm = FloatingWindowManager(appContext, wm)
@@ -441,7 +442,19 @@ class SmartDotTwentyFiveUpgradesTest {
             ).apply { isAccessible = true }
 
             val panel = LinearLayout(appContext)
-            listOf("Pure White", "Prism 3D Bevel", "Chrome Gloss Circle", "Solar Neon Ring", "Liquid Glass").forEach { style ->
+            listOf(
+                "Quick Settings",
+                "Pure Liquid",
+                "Chrome Metallic",
+                "Sapphire Gloss",
+                "Vibrant Duo-Tone",
+                "Neo Glow",
+                "Chrome Gloss Circle",
+                "Aurora Crystal",
+                "Solar Neon Ring",
+                "Liquid Glass",
+                "Cyber Outline"
+            ).forEach { style ->
                 prefs.edit().putString("icon_pack", style).commit()
                 service.refreshInMemoryCaches()
                 applyPanelMethod.invoke(service, panel, style, Color.CYAN, 2.0f)
