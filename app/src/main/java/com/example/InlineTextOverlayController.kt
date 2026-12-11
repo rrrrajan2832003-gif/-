@@ -401,8 +401,13 @@ class InlineTextOverlayController(
 
         val density = context.resources.displayMetrics.density
         val activePanelStyle = PanelIconStyleHelper.getSelectedStyle(context)
+        val useCustomAccent = PanelIconStyleHelper.isApplyCustomAccentColorEnabled(context)
         val isLightPanel = PanelIconStyleHelper.isLightPanelStyle(activePanelStyle)
-        val panelAccent = if (isLightPanel) PanelIconStyleHelper.getDarkAdaptiveColor(accentColor) else accentColor
+        val panelAccent = if (isLightPanel) {
+            PanelIconStyleHelper.getDarkAdaptiveColor(accentColor)
+        } else {
+            PanelIconStyleHelper.resolvePanelAccentColor(activePanelStyle, accentColor, useCustomAccent)
+        }
 
         fun applyModeChipStyle(online: Boolean) {
             if (online) {
@@ -459,6 +464,16 @@ class InlineTextOverlayController(
             statusPill.visibility = View.GONE
         }
 
+        val box2Preset1Icon = SelectionToolbarHelper.getBox2Preset1Icon(context)
+        val box2Preset2Icon = SelectionToolbarHelper.getBox2Preset2Icon(context)
+        val box2Preset3Icon = SelectionToolbarHelper.getBox2Preset3Icon(context)
+        btnWordBrowserPreset1.setImageResource(box2Preset1Icon.iconRes)
+        btnWordBrowserPreset2.setImageResource(box2Preset2Icon.iconRes)
+        btnWordBrowserPreset3?.setImageResource(box2Preset3Icon.iconRes)
+        btnCutoutBrowserPreset1.setImageResource(box2Preset1Icon.iconRes)
+        btnCutoutBrowserPreset2.setImageResource(box2Preset2Icon.iconRes)
+        btnCutoutBrowserPreset3?.setImageResource(box2Preset3Icon.iconRes)
+
         val questionInputBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 10f * density
@@ -491,24 +506,19 @@ class InlineTextOverlayController(
                 btnWordBrowserPreset2,
                 btnWordBrowserPreset3,
                 btnWordBrowserAiSend,
+                btnWordBrowserAiClear,
                 btnCutoutBrowserPreset1,
                 btnCutoutBrowserPreset2,
                 btnCutoutBrowserPreset3,
-                btnCutoutBrowserAiSend
+                btnCutoutBrowserAiSend,
+                btnCutoutBrowserAiClear
             )
         )
         wordBrowserAiRow.background = questionInputBg
         cutoutBrowserAiRow.background = questionInputBg.constantState?.newDrawable()?.mutate() ?: questionInputBg
 
         fun styleClearButton(btn: ImageButton?, hasText: Boolean) {
-            val clearTint = when {
-                isLightPanel && hasText -> Color.parseColor("#0F172A")
-                isLightPanel -> Color.parseColor("#64748B")
-                hasText -> Color.parseColor("#F8FAFC")
-                else -> Color.parseColor("#94A3B8")
-            }
-            btn?.setColorFilter(clearTint, PorterDuff.Mode.SRC_IN)
-            btn?.alpha = if (hasText) 1f else 0.65f
+            btn?.alpha = if (hasText) 1f else 0.72f
         }
         styleClearButton(btnWordBrowserAiClear, !etWordBrowserAiQuestion.text.isNullOrEmpty())
         styleClearButton(btnCutoutBrowserAiClear, !etCutoutBrowserAiQuestion.text.isNullOrEmpty())
@@ -528,10 +538,6 @@ class InlineTextOverlayController(
             btn1.alpha = targetAlpha
             btn2.alpha = targetAlpha
             btn3?.alpha = targetAlpha
-            val tint = if (enabled) accentColor else Color.parseColor("#94A3B8")
-            btn1.setColorFilter(tint, PorterDuff.Mode.SRC_IN)
-            btn2.setColorFilter(if (enabled) Color.parseColor("#34D399") else Color.parseColor("#94A3B8"), PorterDuff.Mode.SRC_IN)
-            btn3?.setColorFilter(if (enabled) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"), PorterDuff.Mode.SRC_IN)
         }
         stylePresetButtons(btnWordBrowserPreset1, btnWordBrowserPreset2, btnWordBrowserPreset3, enabled = true)
         stylePresetButtons(btnCutoutBrowserPreset1, btnCutoutBrowserPreset2, btnCutoutBrowserPreset3, enabled = true)
@@ -552,16 +558,6 @@ class InlineTextOverlayController(
                 styleClearButton(btnCutoutBrowserAiClear, !s.isNullOrEmpty())
             }
         })
-
-        val box2Preset1Icon = SelectionToolbarHelper.getBox2Preset1Icon(context)
-        val box2Preset2Icon = SelectionToolbarHelper.getBox2Preset2Icon(context)
-        val box2Preset3Icon = SelectionToolbarHelper.getBox2Preset3Icon(context)
-        btnWordBrowserPreset1.setImageResource(box2Preset1Icon.iconRes)
-        btnWordBrowserPreset2.setImageResource(box2Preset2Icon.iconRes)
-        btnWordBrowserPreset3?.setImageResource(box2Preset3Icon.iconRes)
-        btnCutoutBrowserPreset1.setImageResource(box2Preset1Icon.iconRes)
-        btnCutoutBrowserPreset2.setImageResource(box2Preset2Icon.iconRes)
-        btnCutoutBrowserPreset3?.setImageResource(box2Preset3Icon.iconRes)
 
         val showBox2 = SelectionToolbarHelper.isShowQuestionBox2Enabled(context)
         val normalizedOrder = normalizeToolbarOrder(toolbarOrder)
@@ -1264,9 +1260,11 @@ class InlineTextOverlayController(
         accentColor: Int,
         density: Float
     ): ImageButton {
-        val circleSizeDp = PanelIconStyleHelper.getIconCircleSizeDp(context).toFloat()
+        val circleSizeDp = (PanelIconStyleHelper.getIconCircleSizeDp(context).toFloat() *
+            PanelIconStyleHelper.getShortcutIconPresetScale(context))
+            .coerceIn(20f, 48f)
         val circlePx = (circleSizeDp * density).toInt()
-        val padPx = ((circleSizeDp * 0.19f) * density).toInt().coerceIn((4 * density).toInt(), (9 * density).toInt())
+        val padPx = ((circleSizeDp * 0.19f) * density).toInt().coerceIn((3 * density).toInt(), (9 * density).toInt())
         val marginPx = (3 * density).toInt()
 
         val iconStyle = PanelIconStyleHelper.getSelectedStyle(context)
@@ -1344,8 +1342,13 @@ class InlineTextOverlayController(
     ) {
         dropdown.removeAllViews()
         val activeStyle = PanelIconStyleHelper.getSelectedStyle(context)
+        val useCustomAccent = PanelIconStyleHelper.isApplyCustomAccentColorEnabled(context)
         val isLight = PanelIconStyleHelper.isLightPanelStyle(activeStyle)
-        val selectedColor = if (isLight) PanelIconStyleHelper.getDarkAdaptiveColor(accentColor) else accentColor
+        val selectedColor = if (isLight) {
+            PanelIconStyleHelper.getDarkAdaptiveColor(accentColor)
+        } else {
+            PanelIconStyleHelper.resolvePanelAccentColor(activeStyle, accentColor, useCustomAccent)
+        }
         val normalColor = if (isLight) Color.parseColor("#0F172A") else Color.parseColor("#F8FAFC")
         for (lang in ScreenTranslateHelper.SUPPORTED_LANGUAGES) {
             val row = TextView(context).apply {

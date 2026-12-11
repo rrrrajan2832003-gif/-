@@ -40,6 +40,7 @@ object SelectionToolbarHelper {
     const val PREF_SHOW_QUESTION_BOXES = "show_selection_question_boxes"
     const val PREF_SHOW_QUESTION_BOX_1 = "show_selection_question_box_1"
     const val PREF_SHOW_QUESTION_BOX_2 = "show_selection_question_box_2"
+    const val PREF_SHOW_TOOLBAR_ICON_CIRCLES = "show_toolbar_icon_circles"
 
     const val DEFAULT_QUICK_PROMPT_1 = "Translate to हिंदी ----"
     const val DEFAULT_QUICK_PROMPT_2 = "इसका मतलब ? ----"
@@ -106,6 +107,16 @@ object SelectionToolbarHelper {
             .putBoolean(PREF_SHOW_QUESTION_BOX_1, enabled)
             .putBoolean(PREF_SHOW_QUESTION_BOX_2, enabled)
             .apply()
+    }
+
+    fun isShowToolbarIconCirclesEnabled(context: Context): Boolean =
+        isShowToolbarIconCirclesEnabled(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+
+    fun isShowToolbarIconCirclesEnabled(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(PREF_SHOW_TOOLBAR_ICON_CIRCLES, true)
+
+    fun setShowToolbarIconCirclesEnabled(prefs: SharedPreferences, enabled: Boolean) {
+        prefs.edit().putBoolean(PREF_SHOW_TOOLBAR_ICON_CIRCLES, enabled).apply()
     }
 
     fun getQuickPrompt1(context: Context): String {

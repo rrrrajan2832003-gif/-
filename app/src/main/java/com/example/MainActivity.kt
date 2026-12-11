@@ -469,6 +469,9 @@ fun SmartDotScreen(
                 ?: PanelIconStyleHelper.DEFAULT_STYLE
         )
     }
+    var applyCustomAccentColor by remember {
+        mutableStateOf(PanelIconStyleHelper.isApplyCustomAccentColorEnabled(prefs))
+    }
 
     // Smart Hardware, Shake-to-Torch & Persistence state
     var shakeTorchEnabled by remember { mutableStateOf(prefs.getBoolean(FloatingService.PREF_SHAKE_TORCH_ENABLED, false)) }
@@ -503,6 +506,9 @@ fun SmartDotScreen(
     val fallbackRowHeightPx = with(LocalDensity.current) { 56.dp.toPx() }
     var showQuestionBox2 by remember {
         mutableStateOf(SelectionToolbarHelper.isShowQuestionBox2Enabled(prefs))
+    }
+    var showToolbarIconCircles by remember {
+        mutableStateOf(SelectionToolbarHelper.isShowToolbarIconCirclesEnabled(prefs))
     }
     var box2Preset1 by remember { mutableStateOf(SelectionToolbarHelper.getBox2Preset1Text(prefs)) }
     var box2Preset2 by remember { mutableStateOf(SelectionToolbarHelper.getBox2Preset2Text(prefs)) }
@@ -925,6 +931,41 @@ fun SmartDotScreen(
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Apply Custom Accent Color",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF8FAFC)
+                        )
+                        Text(
+                            text = "Off keeps each icon style's original colors; On tints icons and glow with your chosen color.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                    Switch(
+                        checked = applyCustomAccentColor,
+                        onCheckedChange = { isChecked ->
+                            applyCustomAccentColor = isChecked
+                            PanelIconStyleHelper.setApplyCustomAccentColorEnabled(prefs, isChecked)
+                            updateServiceStyle()
+                        },
+                        modifier = Modifier.testTag("switch_apply_custom_accent_color")
+                    )
+                }
+
                 Text(
                     text = "Accent Color",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1125,7 +1166,8 @@ fun SmartDotScreen(
                                 val previewTint = Color(
                                     PanelIconStyleHelper.getPreviewSwatchColor(
                                         style = styleOpt,
-                                        accentColor = android.graphics.Color.parseColor(dotColor)
+                                        accentColor = android.graphics.Color.parseColor(dotColor),
+                                        useCustomAccent = applyCustomAccentColor
                                     )
                                 )
                                 val cardCorner = when (styleOpt) {
@@ -1165,7 +1207,7 @@ fun SmartDotScreen(
                                             .background(previewTint)
                                             .border(
                                                 width = if (styleOpt == "Chrome Metallic" || styleOpt == "Pure Liquid" || styleOpt == "Aurora Crystal" || styleOpt == "Quick Settings") 1.dp else 0.dp,
-                                                color = if (styleOpt == "Quick Settings") Color(0xFF9F86D9) else Color(0xFF64748B),
+                                                color = if (styleOpt == "Quick Settings" && !applyCustomAccentColor) Color(0xFF5B4B54) else Color(0xFF64748B),
                                                 shape = CircleShape
                                             )
                                     )
@@ -2366,6 +2408,50 @@ fun SmartDotScreen(
                                     tint = if (showQuestionBox2) parsedAccentColor else Color(0xFF64748B)
                                 )
                             }
+                        }
+
+                        HorizontalDivider(color = Color(0xFF1E293B), thickness = 1.dp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text(
+                                    text = "Show Circle Around Toolbar Icons",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF8FAFC)
+                                )
+                                Text(
+                                    text = "Hide circular rings to show only bare icons in Screen Text Copy Toolbar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF94A3B8)
+                                )
+                            }
+                            Switch(
+                                checked = showToolbarIconCircles,
+                                onCheckedChange = { checked ->
+                                    showToolbarIconCircles = checked
+                                    SelectionToolbarHelper.setShowToolbarIconCirclesEnabled(prefs, checked)
+                                    updateServiceStyle()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.Black,
+                                    checkedTrackColor = parsedAccentColor
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("switch_toolbar_icon_circles")
+                            )
                         }
                     }
                 }

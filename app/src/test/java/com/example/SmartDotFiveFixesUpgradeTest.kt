@@ -77,12 +77,42 @@ class SmartDotFiveFixesUpgradeTest {
         val prefs = appContext.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         assertEquals("Quick Settings", PanelIconStyleHelper.DEFAULT_STYLE)
         assertEquals("Quick Settings", PanelIconStyleHelper.getSelectedStyle(appContext))
-        assertEquals(Color.parseColor("#38284E"), PanelIconStyleHelper.getPreviewSwatchColor("Quick Settings", Color.CYAN))
+        assertFalse(
+            "Apply Custom Accent Color must default to OFF",
+            PanelIconStyleHelper.isApplyCustomAccentColorEnabled(appContext)
+        )
+        assertEquals(Color.parseColor("#352930"), PanelIconStyleHelper.getPreviewSwatchColor("Quick Settings", Color.MAGENTA))
+        val qsPanelBg = PanelIconStyleHelper.buildPanelBackground("Quick Settings", Color.MAGENTA, 2.0f)
+        assertEquals(Color.parseColor("#352930"), qsPanelBg.color?.defaultColor)
+        assertEquals(Color.WHITE, PanelIconStyleHelper.resolveIconTint("Quick Settings", Color.MAGENTA))
+        assertEquals(Color.parseColor("#F3EFF1"), PanelIconStyleHelper.resolveTileLabelColor("Quick Settings"))
+        val qsTileBg = PanelIconStyleHelper.buildIconBadgeDrawable("Quick Settings", Color.MAGENTA, 2.0f) as android.graphics.drawable.RippleDrawable
+        val qsCircle = qsTileBg.getDrawable(0) as android.graphics.drawable.GradientDrawable
+        assertEquals(Color.parseColor("#221A1F"), qsCircle.color?.defaultColor)
+
         val pureLiquidBg = PanelIconStyleHelper.buildPanelBackground("Pure Liquid", Color.CYAN, 2.0f)
         assertTrue(
-            "Pure Liquid panel glass must remain ultra-transparent",
-            pureLiquidBg.colors?.all { Color.alpha(it) <= 40 } == true
+            "Pure Liquid panel background must use deep black #09090B at ~0.92f alpha",
+            pureLiquidBg.colors?.all { it == Color.argb(235, 9, 9, 11) } == true
         )
+        // With Apply Custom Accent Color OFF, Neo Glow keeps its original #00E5FF cyan even when dot_color is MAGENTA
+        assertEquals(
+            Color.parseColor("#00E5FF"),
+            PanelIconStyleHelper.resolveIconTint("Neo Glow", Color.MAGENTA, useCustomAccent = false)
+        )
+        // With Apply Custom Accent Color ON, styles override tint with the selected custom color
+        assertEquals(
+            Color.MAGENTA,
+            PanelIconStyleHelper.resolveIconTint("Neo Glow", Color.MAGENTA, useCustomAccent = true)
+        )
+        assertEquals(
+            Color.MAGENTA,
+            PanelIconStyleHelper.resolveIconTint("Quick Settings", Color.MAGENTA, useCustomAccent = true)
+        )
+        assertEquals(Color.WHITE, PanelIconStyleHelper.resolveTileLabelColor("Neo Glow"))
+        assertTrue(PanelIconStyleHelper.isBareIconStyle("Sapphire Gloss"))
+        assertTrue(PanelIconStyleHelper.isBareIconStyle("Neo Glow"))
+        assertTrue(SelectionToolbarHelper.isShowToolbarIconCirclesEnabled(appContext))
         assertEquals(14, PanelIconStyleHelper.ICON_STYLES.size)
         listOf(
             "Quick Settings",
@@ -181,8 +211,61 @@ class SmartDotFiveFixesUpgradeTest {
                 assertEquals("Copy button height must match Speak button for $style", speakBtn.layoutParams.height, copyBtn.layoutParams.height)
                 assertEquals("Copy button colorFilter must match Speak button for $style", speakBtn.colorFilter, copyBtn.colorFilter)
 
+                val preset1Btn = wordBar.findViewById<ImageButton>(R.id.btn_word_browser_preset_1)
+                val preset2Btn = wordBar.findViewById<ImageButton>(R.id.btn_word_browser_preset_2)
+                val preset3Btn = wordBar.findViewById<ImageButton>(R.id.btn_word_browser_preset_3)
+                assertEquals("Question Box preset 1 must match Speak tint for $style", speakBtn.colorFilter, preset1Btn.colorFilter)
+                assertEquals("Question Box preset 2 must match Speak tint for $style", speakBtn.colorFilter, preset2Btn.colorFilter)
+                assertEquals("Question Box preset 3 must match Speak tint for $style", speakBtn.colorFilter, preset3Btn.colorFilter)
+
                 overlayCtrl.dismiss()
             }
+
+            // Verify 'Show Circle Around Toolbar Icons' OFF hides circular rings while ON shows them
+            prefs.edit().putString("icon_pack", "Quick Settings").commit()
+            SelectionToolbarHelper.setShowToolbarIconCirclesEnabled(prefs, false)
+            overlayCtrl.showCopyOverlay(
+                nodes = emptyList(),
+                accentColor = Color.parseColor("#00E5FF"),
+                onCopyClicked = {},
+                onRescanRequested = {},
+                onDismiss = {}
+            )
+            val bareRoot = InlineTextOverlayController::class.java
+                .getDeclaredField("overlayView")
+                .apply { isAccessible = true }
+                .get(overlayCtrl) as View
+            val bareWordBar = bareRoot.findViewById<LinearLayout>(R.id.inline_word_action_bar)
+            val bareSpeakBtn = bareWordBar.findViewWithTag<ImageButton>("toolbar_action_speak")
+            val bareRipple = bareSpeakBtn.background as android.graphics.drawable.RippleDrawable
+            assertEquals("Bare toolbar icon must have no circular background layer when toggle is OFF", 0, bareRipple.numberOfLayers)
+            overlayCtrl.dismiss()
+            SelectionToolbarHelper.setShowToolbarIconCirclesEnabled(prefs, true)
+
+            // Verify Shortcut Icon Size preset and Icon Circle Size slider both scale icons cleanly and labels wrap
+            prefs.edit()
+                .putString("icon_pack", "Quick Settings")
+                .putString("shortcut_icon_size_preset", "Small")
+                .putInt(PanelIconStyleHelper.PREF_ICON_CIRCLE_SIZE, 24)
+                .commit()
+            service.refreshInMemoryCaches()
+            val smallTile = createItemMethod.invoke(service, "floating_browser", Color.CYAN, 2.0f, 80f, 3, false) as ViewGroup
+            val smallCircle = smallTile.findViewWithTag<ViewGroup>("shortcut_icon_circle_floating_browser")
+            val smallIcon = smallCircle.getChildAt(0)
+            val smallLabel = smallTile.getChildAt(1) as TextView
+            assertEquals(2, smallLabel.maxLines)
+            assertTrue(smallLabel.textSize <= 9.5f * 2.0f + 0.5f)
+
+            prefs.edit()
+                .putString("shortcut_icon_size_preset", "Extra Large")
+                .putInt(PanelIconStyleHelper.PREF_ICON_CIRCLE_SIZE, 42)
+                .commit()
+            service.refreshInMemoryCaches()
+            val xlTile = createItemMethod.invoke(service, "floating_browser", Color.CYAN, 2.0f, 90f, 3, false) as ViewGroup
+            val xlCircle = xlTile.findViewWithTag<ViewGroup>("shortcut_icon_circle_floating_browser")
+            val xlIcon = xlCircle.getChildAt(0)
+            assertTrue(xlCircle.layoutParams.width > smallCircle.layoutParams.width)
+            assertTrue(xlIcon.layoutParams.width > smallIcon.layoutParams.width)
         } finally {
             overlayCtrl.dismiss()
             serviceCtrl.destroy()
@@ -190,7 +273,11 @@ class SmartDotFiveFixesUpgradeTest {
     }
 
     @Test
-    fun `Upgrade 1b - Floating Panel & Icon Style lives inside Sidebar Appearance card with updated styles and Icon Circle Size slider`() {
+    fun `Upgrade 1b - Floating Panel & Icon Style lives inside Sidebar Appearance card with updated styles and Apply Custom Accent Color switch`() {
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("switch_apply_custom_accent_color"))
+        composeRule.onNodeWithTag("switch_apply_custom_accent_color").assertIsDisplayed()
+
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasTestTag("card_sidebar_settings"))
         composeRule.onNode(hasScrollAction())

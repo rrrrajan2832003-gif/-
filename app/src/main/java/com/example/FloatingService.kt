@@ -191,6 +191,7 @@ class FloatingService : Service() {
     @Volatile private var cachedMenuAnimSpeedMs: Long = 0L
     @Volatile private var cachedAccentColorInt: Int = Color.parseColor("#00E5FF")
     @Volatile private var cachedIconPackStyle: String = PanelIconStyleHelper.DEFAULT_STYLE
+    @Volatile private var cachedApplyCustomAccentColor: Boolean = false
     @Volatile private var cachedSidebarEdge: String = "Right"
     @Volatile private var cachedDotPositionLocked: Boolean = false
     @Volatile private var cachedDotSwipeThresholdDp: Int = 25
@@ -385,6 +386,7 @@ class FloatingService : Service() {
         }
         cachedIconPackStyle = prefs.getString("icon_pack", PanelIconStyleHelper.DEFAULT_STYLE)
             ?: PanelIconStyleHelper.DEFAULT_STYLE
+        cachedApplyCustomAccentColor = PanelIconStyleHelper.isApplyCustomAccentColorEnabled(prefs)
         cachedSidebarEdge = prefs.getString("sidebar_edge", "Right") ?: "Right"
         cachedDotPositionLocked = prefs.getBoolean("dot_position_locked", false)
         cachedDotSwipeThresholdDp = prefs.getInt("sidebar_sensitivity", 25).coerceAtLeast(22)
@@ -1033,6 +1035,8 @@ class FloatingService : Service() {
             val rootBackdrop = FrameLayout(this).apply {
                 tag = "popup_root_backdrop"
                 setBackgroundColor(Color.TRANSPARENT)
+                clipChildren = false
+                clipToPadding = false
                 isClickable = true
                 isFocusable = true
                 layoutParams = ViewGroup.LayoutParams(
@@ -1150,7 +1154,10 @@ class FloatingService : Service() {
 
             // 36dp x 36dp bottom-right corner resize handle for Shortcuts Menu
             popupView.findViewById<ImageView>(R.id.btn_popup_resize_grip)?.let { resizeGrip ->
-                resizeGrip.setColorFilter(activeAccentColor, PorterDuff.Mode.SRC_IN)
+                resizeGrip.setColorFilter(
+                    PanelIconStyleHelper.resolvePanelAccentColor(iconPackStyle, activeAccentColor, cachedApplyCustomAccentColor),
+                    PorterDuff.Mode.SRC_IN
+                )
                 resizeGrip.setOnTouchListener(object : View.OnTouchListener {
                     private var downRawX = 0f
                     private var downRawY = 0f
@@ -1232,18 +1239,31 @@ class FloatingService : Service() {
         val ivAiStripIcon = popupView.findViewById<ImageView>(R.id.iv_ai_strip_icon)
         val tvAiStripBadge = popupView.findViewById<TextView>(R.id.tv_ai_strip_badge)
 
+        val isLightPanel = PanelIconStyleHelper.isLightPanelStyle(cachedIconPackStyle)
+        val stylePanelAccent = PanelIconStyleHelper.resolvePanelAccentColor(
+            style = cachedIconPackStyle,
+            accentColor = accentColor,
+            useCustomAccent = cachedApplyCustomAccentColor
+        )
         // Hide extra AI strip inside popup so it doesn't waste vertical space
         btnOpenAiPanel?.visibility = View.GONE
-        ivAiStripIcon?.setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
-        tvAiStripBadge?.setTextColor(accentColor)
+        ivAiStripIcon?.setColorFilter(stylePanelAccent, PorterDuff.Mode.SRC_IN)
+        tvAiStripBadge?.setTextColor(stylePanelAccent)
 
         val layouts = listOf(layoutActions, layoutApps, layoutClipboard, layoutNotes, layoutCalc, layoutTranslate, layoutAi)
         layouts.forEach { it?.visibility = View.GONE }
         layoutActions?.visibility = View.VISIBLE
 
-        val isLightPanel = PanelIconStyleHelper.isLightPanelStyle(cachedIconPackStyle)
-        val activeTabColor = if (isLightPanel) PanelIconStyleHelper.getDarkAdaptiveColor(accentColor) else accentColor
-        val inactiveTabColor = if (isLightPanel) Color.parseColor("#475569") else Color.parseColor("#64748B")
+        val activeTabColor = if (isLightPanel) {
+            PanelIconStyleHelper.getDarkAdaptiveColor(accentColor)
+        } else {
+            stylePanelAccent
+        }
+        val inactiveTabColor = if (isLightPanel) {
+            Color.parseColor("#475569")
+        } else {
+            Color.argb(175, Color.red(activeTabColor), Color.green(activeTabColor), Color.blue(activeTabColor))
+        }
         val secondaryLayouts = listOfNotNull(layoutApps, layoutClipboard, layoutNotes, layoutCalc, layoutTranslate, layoutAi)
         if (isLightPanel) {
             secondaryLayouts.forEach { sec ->
@@ -1283,7 +1303,11 @@ class FloatingService : Service() {
             updateTabStyles()
         }
 
-        val tabPadPx = ((if (popupWidthDp <= 270 || popupHeightDp <= 270) 6 else 7) * density).toInt()
+        val presetScale = PanelIconStyleHelper.presetToScale(cachedShortcutIconSizePreset)
+        val circleFactor = (cachedIconCircleSizeDp.toFloat() / PanelIconStyleHelper.DEFAULT_ICON_CIRCLE_SIZE_DP.toFloat())
+            .coerceIn(0.75f, 1.35f)
+        val baseTabPadDp = if (popupWidthDp <= 270 || popupHeightDp <= 270) 6.5f else 7.5f
+        val tabPadPx = ((baseTabPadDp / (presetScale * 0.65f + circleFactor * 0.35f)).coerceIn(3f, 12f) * density).toInt()
         topShortcuts.forEachIndexed { index, shortcutId ->
             val iconRes = getActionIcon(shortcutId)
             val actionName = getActionName(shortcutId)
@@ -2760,29 +2784,22 @@ class FloatingService : Service() {
         val actionIconRes = if (isEmpty) android.R.drawable.ic_menu_add else getActionIcon(actionId)
 
         val iconSizePreset = cachedShortcutIconSizePreset
-        val (baseIconSizeDp, baseLabelTextSp) = when (iconSizePreset) {
-            "Small" -> Pair(20f, 9.5f)
-            "Medium" -> Pair(26f, 10.5f)
-            "Large" -> Pair(32f, 11.5f)
-            "Extra Large" -> Pair(38f, 13f)
-            else -> Pair(26f, 10.5f)
-        }
+        val presetFactor = PanelIconStyleHelper.presetToScale(iconSizePreset)
         val colScale = when {
-            gridCols >= 5 -> 0.72f
-            gridCols == 4 -> 0.85f
+            gridCols >= 5 -> 0.74f
+            gridCols == 4 -> 0.86f
             else -> 1.0f
         }
-        val maxIconRoom = if (hideShortcutLabels) (rowHeightDp - 8f).coerceAtLeast(16f) else (rowHeightDp - 22f).coerceAtLeast(14f)
-        val iconSizeDp = (baseIconSizeDp * colScale).coerceAtMost(maxIconRoom)
         val labelTextSp = when {
-            gridCols >= 5 -> (baseLabelTextSp - 1.5f).coerceAtLeast(8f)
-            gridCols == 4 -> (baseLabelTextSp - 0.8f).coerceAtLeast(8.5f)
-            else -> baseLabelTextSp
+            gridCols >= 5 -> 8.5f
+            gridCols == 4 -> 9.0f
+            else -> 9.5f
         }
 
         val iconPackStyle = cachedIconPackStyle
         val isBareIcon = PanelIconStyleHelper.isBareIconStyle(iconPackStyle)
-        val itemGapPx = ((if (isBareIcon) 2f else 3f) * density).toInt()
+        val isSquareOutline = PanelIconStyleHelper.isRoundedSquareOutlineStyle(iconPackStyle)
+        val itemGapPx = (1.5f * density).toInt()
         val itemLayout = LinearLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 0,
@@ -2794,8 +2811,8 @@ class FloatingService : Service() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             tag = "shortcut_tile_${iconPackStyle}_$actionId"
-            val hPadPx = ((if (isBareIcon) 2f else 4f) * density).toInt()
-            val vPadPx = ((if (isBareIcon) 1f else 3f) * density).toInt()
+            val hPadPx = (1f * density).toInt()
+            val vPadPx = (1f * density).toInt()
             setPadding(hPadPx, vPadPx, hPadPx, vPadPx)
             background = buildShortcutTileBackground(iconPackStyle, accentColor, isEmpty, density)
             isClickable = true
@@ -2803,20 +2820,27 @@ class FloatingService : Service() {
             contentDescription = actionLabel
         }
 
-        val maxCircleRoom = if (hideShortcutLabels) (rowHeightDp - 4f).coerceAtLeast(22f) else (rowHeightDp - 16f).coerceAtLeast(20f)
-        val configuredCircleDp = (cachedIconCircleSizeDp.toFloat() * colScale).coerceIn(20f, maxCircleRoom)
-        val baseRoom = (configuredCircleDp * 0.58f).coerceAtLeast(13f).coerceAtMost(iconSizeDp)
-        val effectiveIconRoom = if (isBareIcon) (baseRoom * 1.18f).coerceAtMost(maxIconRoom) else baseRoom
+        val labelReserveDp = if (hideShortcutLabels) 4f else 24f
+        val maxCircleRoom = (rowHeightDp - labelReserveDp).coerceAtLeast(18f)
+        val configuredCircleDp = (cachedIconCircleSizeDp.toFloat() * presetFactor * colScale).coerceIn(18f, maxCircleRoom)
+        val maxIconRoom = (configuredCircleDp * if (isBareIcon) 0.92f else 0.72f).coerceAtLeast(12f)
+        val effectiveIconRoom = if (isBareIcon || isSquareOutline) {
+            (configuredCircleDp * 0.80f).coerceIn(13f, maxIconRoom)
+        } else {
+            (configuredCircleDp * 0.62f).coerceIn(12f, maxIconRoom)
+        }
+        val useCustomAccent = cachedApplyCustomAccentColor
         val iconTint = PanelIconStyleHelper.resolveIconTint(
             style = iconPackStyle,
             accentColor = accentColor,
-            isEmpty = isEmpty
+            isEmpty = isEmpty,
+            useCustomAccent = useCustomAccent
         )
         val labelColor = PanelIconStyleHelper.resolveTileLabelColor(
             style = iconPackStyle,
             isEmpty = isEmpty
         )
-        val hideInnerCircle = isBareIcon || PanelIconStyleHelper.isRoundedSquareOutlineStyle(iconPackStyle)
+        val hideInnerCircle = isBareIcon || isSquareOutline
         val circlePx = (configuredCircleDp * density).toInt()
         val iconCircleBox = FrameLayout(this).apply {
             tag = "shortcut_icon_circle_$actionId"
@@ -2824,7 +2848,7 @@ class FloatingService : Service() {
                 bottomMargin = when {
                     hideShortcutLabels -> 0
                     rowHeightDp < 60f || gridCols >= 5 -> (1 * density).toInt()
-                    else -> (2 * density).toInt()
+                    else -> (1.5f * density).toInt()
                 }
             }
             background = if (hideInnerCircle) {
@@ -2835,7 +2859,8 @@ class FloatingService : Service() {
                     accentColor = accentColor,
                     density = density,
                     isEmpty = isEmpty,
-                    isCircularRing = true
+                    isCircularRing = true,
+                    useCustomAccent = useCustomAccent
                 )
             }
         }
@@ -2853,7 +2878,8 @@ class FloatingService : Service() {
                     accentColor = accentColor,
                     iconTint = Color.parseColor("#475569"),
                     density = density,
-                    isEmpty = true
+                    isEmpty = true,
+                    useCustomAccent = useCustomAccent
                 )
                 alpha = 0.55f
             } else {
@@ -2864,7 +2890,8 @@ class FloatingService : Service() {
                     accentColor = accentColor,
                     iconTint = iconTint,
                     density = density,
-                    isEmpty = false
+                    isEmpty = false,
+                    useCustomAccent = useCustomAccent
                 )
             }
         }
@@ -2872,7 +2899,7 @@ class FloatingService : Service() {
 
         val labelText = TextView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
             text = actionLabel
@@ -2882,9 +2909,14 @@ class FloatingService : Service() {
             }
             textSize = labelTextSp
             includeFontPadding = false
+            setLineSpacing(0f, 0.90f)
             setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_HORIZONTAL
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            setSingleLine(false)
+            maxLines = 2
+            ellipsize = null
+            setHorizontallyScrolling(false)
             visibility = if (hideShortcutLabels) View.GONE else View.VISIBLE
         }
 
@@ -2900,10 +2932,22 @@ class FloatingService : Service() {
         currentDensity: Float
     ) {
         container.tag = "popup_panel_$iconPackStyle"
+        if (iconPackStyle == "Neo Glow") {
+            container.setLayerType(View.LAYER_TYPE_NONE, null)
+        }
+        val useCustomAccent = cachedApplyCustomAccentColor
         container.background = PanelIconStyleHelper.buildPanelBackground(
             style = iconPackStyle,
             accentColor = activeAccentColor,
-            density = currentDensity
+            density = currentDensity,
+            useCustomAccent = useCustomAccent
+        )
+        PanelIconStyleHelper.applyPanelOuterGlow(
+            panelView = container,
+            style = iconPackStyle,
+            accentColor = activeAccentColor,
+            density = currentDensity,
+            useCustomAccent = useCustomAccent
         )
     }
 
@@ -2921,7 +2965,8 @@ class FloatingService : Service() {
                 isEmpty = isEmpty,
                 isHighlighted = false,
                 cornerRadiusDp = 12f,
-                isCircularRing = false
+                isCircularRing = false,
+                useCustomAccent = cachedApplyCustomAccentColor
             )
         }
         // Never draw outer square/rounded-rect containers around icons; keep borderless ripple only.
@@ -3054,6 +3099,21 @@ class FloatingService : Service() {
         }
         viewPager.adapter = pagerAdapter
 
+        val useCustomAccent = cachedApplyCustomAccentColor
+        val activeDotColor = PanelIconStyleHelper.resolvePanelAccentColor(
+            style = cachedIconPackStyle,
+            accentColor = accentColor,
+            useCustomAccent = useCustomAccent
+        )
+        val inactiveDotColor = when {
+            !useCustomAccent && cachedIconPackStyle == "Quick Settings" ->
+                Color.argb(102, 243, 239, 241)
+            cachedIconPackStyle == "Neo Glow" ->
+                Color.argb(115, Color.red(activeDotColor), Color.green(activeDotColor), Color.blue(activeDotColor))
+            else ->
+                Color.argb(102, Color.red(activeDotColor), Color.green(activeDotColor), Color.blue(activeDotColor))
+        }
+
         indicatorsContainer?.removeAllViews()
         val dots = ArrayList<View>()
         if (pages.size > 1) {
@@ -3066,7 +3126,7 @@ class FloatingService : Service() {
                     }
                     background = android.graphics.drawable.GradientDrawable().apply {
                         shape = android.graphics.drawable.GradientDrawable.OVAL
-                        setColor(if (i == 0) accentColor else Color.parseColor("#475569"))
+                        setColor(if (i == 0) activeDotColor else inactiveDotColor)
                     }
                 }
                 indicatorsContainer?.addView(dot)
@@ -3086,7 +3146,7 @@ class FloatingService : Service() {
 
                 for (i in dots.indices) {
                     val dotBg = dots[i].background as? android.graphics.drawable.GradientDrawable
-                    dotBg?.setColor(if (i == position) accentColor else Color.parseColor("#475569"))
+                    dotBg?.setColor(if (i == position) activeDotColor else inactiveDotColor)
                 }
             }
             override fun onPageScrollStateChanged(state: Int) {}
@@ -4935,6 +4995,20 @@ class FloatingService : Service() {
             detachFloatingDot()
         }
         setupSidebarWidget()
+        activePopupWindow?.takeIf { it.isShowing }?.contentView?.let { popupRoot ->
+            val currentDensity = resources.displayMetrics.density
+            val activeAccent = cachedAccentColorInt
+            val style = cachedIconPackStyle
+            popupRoot.findViewById<LinearLayout>(R.id.ll_popup_container)?.let { container ->
+                applyPopupPanelStyle(container, style, activeAccent, currentDensity)
+            }
+            popupRoot.findViewById<ImageView>(R.id.btn_popup_resize_grip)?.setColorFilter(
+                PanelIconStyleHelper.resolvePanelAccentColor(style, activeAccent, cachedApplyCustomAccentColor),
+                PorterDuff.Mode.SRC_IN
+            )
+            bindSidebarTabs(popupRoot, activeAccent, currentDensity)
+            bindCustomShortcutsGrid(popupRoot, activeAccent, currentDensity)
+        }
         syncShakeTorchListener()
     }
 

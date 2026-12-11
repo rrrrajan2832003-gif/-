@@ -338,7 +338,7 @@ object FloatingMiniApps {
         })();
     """.trimIndent()
 
-    internal const val SONG_RECOGNIZER_URL = "https://www.aha-music.com/identify-songs-music-recognition-online"
+    internal const val SONG_RECOGNIZER_URL = "https://www.aha-music.com/identify-songs-music-finder-online"
     const val PREF_FIND_SONG_TARGET = "find_song_target"
     internal const val SMART_DOT_PASTE_IMAGE_MENU_ID = 0x53445049
     @Volatile
@@ -4510,13 +4510,13 @@ object FloatingMiniApps {
                                     manager = manager,
                                     accentColor = accentColor
                                 ) { recognizedSong ->
-                                    activeYouTubeQueryLoader?.invoke(recognizedSong, true)
+                                    activeYouTubeQueryLoader?.invoke(recognizedSong, false)
                                         ?: openFloatingYouTube(
                                             context = context,
                                             manager = manager,
                                             accentColor = accentColor,
                                             initialQuery = recognizedSong,
-                                            autoPlayFirstResult = true
+                                            autoPlayFirstResult = false
                                         )
                                 }
                             },
@@ -4747,6 +4747,8 @@ object FloatingMiniApps {
                 for (var s = 0; s < selectors.length; s++) {
                     var el = document.querySelector(selectors[s]);
                     if (el && !isAdOrPromoElement(el) && isVisibleControl(el) && !isStopOrActiveControl(el)) {
+                        var elLabel = ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.id || '') + ' ' + (el.className || '')).toLowerCase();
+                        if (elLabel.indexOf('hum') !== -1 || elLabel.indexOf('sing') !== -1) continue;
                         window.__smartDotListenTriggeredAt = window.__smartDotListenTriggeredAt || Date.now();
                         triggerClick(el);
                         if (window.SmartDotSongBridge) {
@@ -4760,9 +4762,9 @@ object FloatingMiniApps {
                     var btn = allButtons[b];
                     if (isAdOrPromoElement(btn) || !isVisibleControl(btn) || isStopOrActiveControl(btn)) continue;
                     var label = ((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || '')).toLowerCase();
+                    if (label.indexOf('hum') !== -1 || label.indexOf('sing') !== -1) continue;
                     if (label.indexOf('record') !== -1 ||
                         label.indexOf('search a song') !== -1 ||
-                        label.indexOf('hum a song') !== -1 ||
                         label.indexOf('identify') !== -1 ||
                         label.indexOf('listen') !== -1 ||
                         label.indexOf('start') !== -1 ||
@@ -4935,7 +4937,7 @@ object FloatingMiniApps {
                 manager = manager,
                 accentColor = accentColor,
                 initialQuery = clean,
-                autoPlayFirstResult = true
+                autoPlayFirstResult = false
             )
         }
     }
@@ -5258,7 +5260,7 @@ object FloatingMiniApps {
                 val clean = query.trim()
                 if (clean.isEmpty()) return
                 isClosed = true
-                tvStatus.text = "Playing \"$clean\""
+                tvStatus.text = "Searching \"$clean\"..."
                 manager.closeWindow("floating_song_listener")
                 if (onRecognizedSong != null) {
                     onRecognizedSong.invoke(clean)

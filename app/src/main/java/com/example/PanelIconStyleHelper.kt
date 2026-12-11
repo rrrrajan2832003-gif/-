@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -15,6 +16,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.view.View
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -36,11 +39,17 @@ object PanelIconStyleHelper {
 
     const val DEFAULT_STYLE = "Quick Settings"
     const val PREF_ICON_CIRCLE_SIZE = "icon_circle_size_dp"
+    const val PREF_SHORTCUT_ICON_SIZE_PRESET = "shortcut_icon_size_preset"
+    const val PREF_APPLY_CUSTOM_ACCENT_COLOR = "apply_custom_accent_color"
     const val MIN_ICON_CIRCLE_SIZE_DP = 24
     const val MAX_ICON_CIRCLE_SIZE_DP = 46
     const val DEFAULT_ICON_CIRCLE_SIZE_DP = 32
 
     private val HIGH_CONTRAST_DARK_INK = Color.parseColor("#111827")
+    private val QUICK_SETTINGS_PANEL_COLOR = Color.parseColor("#352930")
+    private val QUICK_SETTINGS_TILE_COLOR = Color.parseColor("#221A1F")
+    private val QUICK_SETTINGS_LABEL_COLOR = Color.parseColor("#F3EFF1")
+    private val NEO_GLOW_DEFAULT_CYAN = Color.parseColor("#00E5FF")
 
     val ICON_STYLES = listOf(
         "Quick Settings",
@@ -72,13 +81,39 @@ object PanelIconStyleHelper {
         return if (!raw.isNullOrBlank() && ALL_STYLES.contains(raw)) raw else DEFAULT_STYLE
     }
 
+    fun isApplyCustomAccentColorEnabled(prefs: SharedPreferences): Boolean {
+        return prefs.getBoolean(PREF_APPLY_CUSTOM_ACCENT_COLOR, false)
+    }
+
+    fun isApplyCustomAccentColorEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
+        return isApplyCustomAccentColorEnabled(prefs)
+    }
+
+    fun setApplyCustomAccentColorEnabled(prefs: SharedPreferences, enabled: Boolean) {
+        prefs.edit().putBoolean(PREF_APPLY_CUSTOM_ACCENT_COLOR, enabled).apply()
+    }
+
     fun getIconCircleSizeDp(context: Context): Int {
         val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getInt(PREF_ICON_CIRCLE_SIZE, DEFAULT_ICON_CIRCLE_SIZE_DP)
             .coerceIn(MIN_ICON_CIRCLE_SIZE_DP, MAX_ICON_CIRCLE_SIZE_DP)
     }
 
-    fun isBareIconStyle(style: String): Boolean = style == "Neo Glow"
+    fun getShortcutIconPresetScale(context: Context): Float {
+        val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
+        return presetToScale(prefs.getString(PREF_SHORTCUT_ICON_SIZE_PRESET, "Extra Large") ?: "Extra Large")
+    }
+
+    fun presetToScale(preset: String): Float = when (preset) {
+        "Small" -> 0.74f
+        "Medium" -> 0.90f
+        "Large" -> 1.06f
+        "Extra Large" -> 1.22f
+        else -> 1.0f
+    }
+
+    fun isBareIconStyle(style: String): Boolean = style == "Neo Glow" || style == "Sapphire Gloss"
 
     fun isRoundedSquareOutlineStyle(style: String): Boolean = style == "Cyber Outline"
 
@@ -92,14 +127,14 @@ object PanelIconStyleHelper {
         return Color.HSVToColor(255, hsv)
     }
 
-    fun getPreviewSwatchColor(style: String, accentColor: Int): Int = when (style) {
-        "Quick Settings" -> Color.parseColor("#38284E")
-        "Pure Liquid" -> Color.argb(64, 224, 247, 255)
+    fun getStyleSignatureColor(style: String): Int = when (style) {
+        "Quick Settings" -> QUICK_SETTINGS_LABEL_COLOR
+        "Pure Liquid" -> Color.WHITE
         "Chrome Metallic" -> Color.parseColor("#E2E8F0")
-        "Sapphire Gloss" -> Color.parseColor("#2563EB")
+        "Sapphire Gloss" -> Color.parseColor("#60A5FA")
         "Vibrant Duo-Tone" -> Color.parseColor("#EC4899")
-        "Neo Glow" -> accentColor
-        "Chrome Gloss Circle" -> Color.parseColor("#94A3B8")
+        "Neo Glow" -> NEO_GLOW_DEFAULT_CYAN
+        "Chrome Gloss Circle" -> Color.parseColor("#E2E8F0")
         "Aurora Crystal" -> Color.parseColor("#67E8F9")
         "Solar Neon Ring" -> Color.parseColor("#F59E0B")
         "Neon Glow Icons" -> Color.parseColor("#22D3EE")
@@ -107,37 +142,95 @@ object PanelIconStyleHelper {
         "Bold Sharp Outline" -> Color.parseColor("#F8FAFC")
         "Liquid Chrome / Metallic" -> Color.parseColor("#93C5FD")
         "Soft Pastel Pill" -> Color.parseColor("#C4B5FD")
-        "Liquid Glass" -> Color.parseColor("#E2E8F0")
-        else -> accentColor
+        "Liquid Glass" -> Color.WHITE
+        "Cyber Outline" -> NEO_GLOW_DEFAULT_CYAN
+        else -> NEO_GLOW_DEFAULT_CYAN
+    }
+
+    fun resolvePanelAccentColor(
+        style: String,
+        accentColor: Int,
+        useCustomAccent: Boolean = false
+    ): Int {
+        return if (useCustomAccent) {
+            brightenAccent(accentColor)
+        } else {
+            getStyleSignatureColor(style)
+        }
+    }
+
+    fun getPreviewSwatchColor(
+        style: String,
+        accentColor: Int,
+        useCustomAccent: Boolean = false
+    ): Int {
+        if (useCustomAccent) {
+            return if (style == "Pure Liquid") {
+                Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            } else {
+                accentColor
+            }
+        }
+        return when (style) {
+            "Quick Settings" -> QUICK_SETTINGS_PANEL_COLOR
+            "Pure Liquid" -> Color.argb(64, 224, 247, 255)
+            "Chrome Metallic" -> Color.parseColor("#E2E8F0")
+            "Sapphire Gloss" -> Color.parseColor("#2563EB")
+            "Vibrant Duo-Tone" -> Color.parseColor("#EC4899")
+            "Neo Glow" -> NEO_GLOW_DEFAULT_CYAN
+            "Chrome Gloss Circle" -> Color.parseColor("#94A3B8")
+            "Aurora Crystal" -> Color.parseColor("#67E8F9")
+            "Solar Neon Ring" -> Color.parseColor("#F59E0B")
+            "Neon Glow Icons" -> Color.parseColor("#22D3EE")
+            "Duo-Tone Vibrant" -> Color.parseColor("#A855F7")
+            "Bold Sharp Outline" -> Color.parseColor("#F8FAFC")
+            "Liquid Chrome / Metallic" -> Color.parseColor("#93C5FD")
+            "Soft Pastel Pill" -> Color.parseColor("#C4B5FD")
+            "Liquid Glass" -> Color.parseColor("#E2E8F0")
+            "Cyber Outline" -> NEO_GLOW_DEFAULT_CYAN
+            else -> NEO_GLOW_DEFAULT_CYAN
+        }
     }
 
     fun buildPanelBackground(
         style: String,
         accentColor: Int,
         density: Float,
-        cornerRadiusDp: Float = 16f
+        cornerRadiusDp: Float = 16f,
+        useCustomAccent: Boolean = false
     ): GradientDrawable {
+        val luminousAccent = brightenAccent(accentColor)
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             when (style) {
                 "Quick Settings" -> {
-                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
-                    colors = intArrayOf(
-                        Color.parseColor("#F538284E"),
-                        Color.parseColor("#F52E2240")
-                    )
+                    setColor(QUICK_SETTINGS_PANEL_COLOR)
                     cornerRadius = cornerRadiusDp.coerceAtLeast(24f) * density
-                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#544070"))
+                    if (useCustomAccent) {
+                        setStroke(
+                            (1.2f * density).toInt().coerceAtLeast(1),
+                            mixColor(Color.parseColor("#544070"), luminousAccent, 0.55f, alphaOverride = 210)
+                        )
+                    } else {
+                        setStroke(0, Color.TRANSPARENT)
+                    }
                 }
                 "Pure Liquid" -> {
-                    orientation = GradientDrawable.Orientation.TL_BR
+                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                    val deepBlack = Color.argb(235, 9, 9, 11) // Color(0xFF09090B).copy(alpha = 0.92f)
                     colors = intArrayOf(
-                        Color.argb(36, 255, 255, 255), // ~0.14f crystal refraction highlight
-                        Color.argb(20, 232, 248, 255), // ~0.08f water-clear center
-                        Color.argb(30, 255, 255, 255)  // ~0.12f lower rim sheen
+                        deepBlack,
+                        deepBlack
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(24f) * density
-                    setStroke((1.1f * density).toInt().coerceAtLeast(1), Color.argb(90, 255, 255, 255))
+                    setStroke(
+                        (1.1f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) {
+                            mixColor(Color.WHITE, luminousAccent, 0.50f, alphaOverride = 135)
+                        } else {
+                            Color.argb(90, 255, 255, 255)
+                        }
+                    )
                 }
                 "Chrome Metallic" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
@@ -147,30 +240,45 @@ object PanelIconStyleHelper {
                         Color.parseColor("#F3151C26")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#CBD5E1"))
+                    setStroke(
+                        (1.5f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) mixColor(Color.parseColor("#CBD5E1"), luminousAccent, 0.60f)
+                        else Color.parseColor("#CBD5E1")
+                    )
                 }
                 "Sapphire Gloss" -> {
                     orientation = GradientDrawable.Orientation.TOP_BOTTOM
                     colors = intArrayOf(
-                        Color.parseColor("#F40D1E42"),
+                        if (useCustomAccent) mixColor(Color.parseColor("#F40D1E42"), accentColor, 0.16f, alphaOverride = 244)
+                        else Color.parseColor("#F40D1E42"),
                         Color.parseColor("#F4081229")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#60A5FA"))
+                    setStroke(
+                        (1.6f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#60A5FA")
+                    )
                 }
                 "Vibrant Duo-Tone" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
                     colors = intArrayOf(
-                        Color.parseColor("#F4190F2D"),
+                        if (useCustomAccent) mixColor(Color.parseColor("#F4190F2D"), accentColor, 0.18f, alphaOverride = 244)
+                        else Color.parseColor("#F4190F2D"),
                         Color.parseColor("#F4111B33")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#EC4899"))
+                    setStroke(
+                        (1.6f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#EC4899")
+                    )
                 }
                 "Neo Glow" -> {
-                    setColor(Color.parseColor("#F0080C18"))
+                    setColor(Color.argb(224, 7, 19, 30)) // Color(0xFF07131E).copy(alpha = 0.88f)
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
+                    setStroke(
+                        (1.5f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else NEO_GLOW_DEFAULT_CYAN
+                    )
                 }
                 "Chrome Gloss Circle" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
@@ -180,41 +288,62 @@ object PanelIconStyleHelper {
                         Color.parseColor("#F42C3B52")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(22f) * density
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#E2E8F0"))
+                    setStroke(
+                        (1.6f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) mixColor(Color.parseColor("#E2E8F0"), luminousAccent, 0.60f)
+                        else Color.parseColor("#E2E8F0")
+                    )
                 }
                 "Aurora Crystal" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
                     colors = intArrayOf(
                         Color.parseColor("#F20F172A"),
-                        Color.parseColor("#F2171A38"),
+                        if (useCustomAccent) mixColor(Color.parseColor("#F2171A38"), accentColor, 0.20f, alphaOverride = 242)
+                        else Color.parseColor("#F2171A38"),
                         Color.parseColor("#F20E1E36")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((1.8f * density).toInt().coerceAtLeast(1), Color.parseColor("#67E8F9"))
+                    setStroke(
+                        (1.8f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#67E8F9")
+                    )
                 }
                 "Solar Neon Ring" -> {
                     setColor(Color.parseColor("#F5090D18"))
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((2.0f * density).toInt().coerceAtLeast(1), Color.parseColor("#F59E0B"))
+                    setStroke(
+                        (2.0f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#F59E0B")
+                    )
                 }
                 "Neon Glow Icons" -> {
                     setColor(Color.parseColor("#F5070B18"))
                     cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
-                    setStroke((2.0f * density).toInt().coerceAtLeast(1), Color.parseColor("#22D3EE"))
+                    setStroke(
+                        (2.0f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#22D3EE")
+                    )
                 }
                 "Duo-Tone Vibrant" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
                     colors = intArrayOf(
                         Color.parseColor("#F4131C31"),
-                        Color.parseColor("#F41E1336")
+                        if (useCustomAccent) mixColor(Color.parseColor("#F41E1336"), accentColor, 0.20f, alphaOverride = 244)
+                        else Color.parseColor("#F41E1336")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), accentColor)
+                    setStroke(
+                        (1.6f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#A855F7")
+                    )
                 }
                 "Bold Sharp Outline" -> {
                     setColor(Color.parseColor("#F5090D16"))
                     cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
-                    setStroke((2.0f * density).toInt().coerceAtLeast(1), Color.parseColor("#F8FAFC"))
+                    setStroke(
+                        (2.0f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#F8FAFC")
+                    )
                 }
                 "Liquid Chrome / Metallic" -> {
                     orientation = GradientDrawable.Orientation.TL_BR
@@ -224,42 +353,70 @@ object PanelIconStyleHelper {
                         Color.parseColor("#F2141B26")
                     )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(18f) * density
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#93C5FD"))
+                    setStroke(
+                        (1.6f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#93C5FD")
+                    )
                 }
                 "Soft Pastel Pill" -> {
-                    setColor(Color.parseColor("#F21E1B3A"))
+                    setColor(
+                        if (useCustomAccent) mixColor(Color.parseColor("#F21E1B3A"), accentColor, 0.16f, alphaOverride = 242)
+                        else Color.parseColor("#F21E1B3A")
+                    )
                     cornerRadius = cornerRadiusDp.coerceAtLeast(24f) * density
-                    setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#C4B5FD"))
+                    setStroke(
+                        (1.5f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#C4B5FD")
+                    )
                 }
                 "Liquid Glass" -> {
                     setColor(Color.parseColor("#CC0E1A2B"))
                     cornerRadius = 26f * density
-                    setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.argb(125, 255, 255, 255))
+                    setStroke(
+                        (1.5f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) mixColor(Color.WHITE, luminousAccent, 0.65f, alphaOverride = 165)
+                        else Color.argb(135, 255, 255, 255)
+                    )
                 }
                 "Cyber Outline" -> {
                     setColor(Color.parseColor("#F20F172A"))
                     cornerRadius = cornerRadiusDp.coerceAtLeast(20f) * density
-                    setStroke((2.0f * density).toInt().coerceAtLeast(1), accentColor)
+                    setStroke(
+                        (2.0f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else NEO_GLOW_DEFAULT_CYAN
+                    )
                 }
                 else -> {
                     setColor(Color.parseColor("#F20F172A"))
                     cornerRadius = cornerRadiusDp * density
-                    setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
+                    setStroke(
+                        (1.5f * density).toInt().coerceAtLeast(1),
+                        if (useCustomAccent) luminousAccent else NEO_GLOW_DEFAULT_CYAN
+                    )
                 }
             }
         }
     }
 
-    fun isBadgeFillLight(style: String, accentColor: Int, isHighlighted: Boolean): Boolean {
+    fun isBadgeFillLight(
+        style: String,
+        accentColor: Int,
+        isHighlighted: Boolean,
+        useCustomAccent: Boolean = false
+    ): Boolean {
+        val highlightedFill = when (style) {
+            "Quick Settings" -> if (useCustomAccent) brightenAccent(accentColor) else Color.parseColor("#A8C7FA")
+            else -> if (useCustomAccent) brightenAccent(accentColor) else getStyleSignatureColor(style)
+        }
         return when (style) {
             "Chrome Metallic" -> true
-            "Aurora Crystal" -> isColorLight(accentColor)
-            "Quick Settings" -> isHighlighted
+            "Aurora Crystal" -> useCustomAccent && isColorLight(accentColor)
+            "Quick Settings" -> isHighlighted && isColorLight(highlightedFill)
             "Pure Liquid", "Sapphire Gloss", "Vibrant Duo-Tone", "Chrome Gloss Circle",
             "Solar Neon Ring", "Neon Glow Icons", "Bold Sharp Outline", "Liquid Chrome / Metallic",
             "Soft Pastel Pill", "Neo Glow" -> false
-            "Duo-Tone Vibrant", "Liquid Glass", "Cyber Outline" -> isHighlighted && isColorLight(accentColor)
-            else -> isHighlighted && isColorLight(accentColor)
+            "Duo-Tone Vibrant", "Liquid Glass", "Cyber Outline" -> isHighlighted && isColorLight(highlightedFill)
+            else -> isHighlighted && isColorLight(highlightedFill)
         }
     }
 
@@ -268,25 +425,42 @@ object PanelIconStyleHelper {
         accentColor: Int,
         isEmpty: Boolean = false,
         isHighlighted: Boolean = false,
-        defaultTint: Int = Color.WHITE
+        defaultTint: Int = Color.WHITE,
+        useCustomAccent: Boolean = false
     ): Int {
         if (isEmpty) return Color.parseColor("#64748B")
+        val luminousAccent = brightenAccent(accentColor)
         if (isHighlighted) {
-            return if (isBadgeFillLight(style, accentColor, isHighlighted = true)) {
+            return if (isBadgeFillLight(style, accentColor, isHighlighted = true, useCustomAccent = useCustomAccent)) {
                 HIGH_CONTRAST_DARK_INK
             } else {
                 Color.WHITE
+            }
+        }
+        if (useCustomAccent) {
+            return when (style) {
+                "Chrome Metallic" -> if (isColorLight(accentColor)) {
+                    getDarkAdaptiveColor(accentColor)
+                } else {
+                    mixColor(HIGH_CONTRAST_DARK_INK, accentColor, 0.70f)
+                }
+                "Aurora Crystal" -> if (isColorLight(accentColor)) {
+                    getDarkAdaptiveColor(accentColor)
+                } else {
+                    luminousAccent
+                }
+                else -> luminousAccent
             }
         }
         return when (style) {
             "Quick Settings" -> Color.WHITE
             "Pure Liquid" -> Color.WHITE
             "Chrome Metallic" -> HIGH_CONTRAST_DARK_INK
-            "Sapphire Gloss" -> Color.WHITE
+            "Sapphire Gloss" -> Color.parseColor("#93C5FD")
             "Vibrant Duo-Tone" -> Color.WHITE
-            "Neo Glow" -> Color.WHITE
+            "Neo Glow" -> NEO_GLOW_DEFAULT_CYAN
             "Chrome Gloss Circle" -> Color.parseColor("#F8FAFC")
-            "Aurora Crystal" -> if (isColorLight(accentColor)) HIGH_CONTRAST_DARK_INK else Color.WHITE
+            "Aurora Crystal" -> Color.parseColor("#ECFEFF")
             "Solar Neon Ring" -> Color.parseColor("#FDE68A")
             "Neon Glow Icons" -> Color.parseColor("#22D3EE")
             "Duo-Tone Vibrant" -> Color.WHITE
@@ -297,15 +471,19 @@ object PanelIconStyleHelper {
             "Cyber Outline" -> if (defaultTint != Color.WHITE && defaultTint != Color.parseColor("#F8FAFC")) {
                 defaultTint
             } else {
-                accentColor
+                NEO_GLOW_DEFAULT_CYAN
             }
-            else -> if (defaultTint != Color.WHITE) defaultTint else accentColor
+            else -> if (defaultTint != Color.WHITE) defaultTint else NEO_GLOW_DEFAULT_CYAN
         }
     }
 
     fun resolveTileLabelColor(style: String, isEmpty: Boolean = false): Int {
         if (isEmpty) return Color.parseColor("#64748B")
-        return if (isLightPanelStyle(style)) Color.parseColor("#0F172A") else Color.WHITE
+        return when {
+            style == "Quick Settings" -> QUICK_SETTINGS_LABEL_COLOR
+            isLightPanelStyle(style) -> Color.parseColor("#0F172A")
+            else -> Color.WHITE
+        }
     }
 
     fun buildBorderlessRippleDrawable(style: String): RippleDrawable {
@@ -322,15 +500,18 @@ object PanelIconStyleHelper {
         isEmpty: Boolean = false,
         isHighlighted: Boolean = false,
         cornerRadiusDp: Float = 14f,
-        isCircularRing: Boolean = true
+        isCircularRing: Boolean = true,
+        useCustomAccent: Boolean = false
     ): Drawable {
         if (isBareIconStyle(style)) {
             return buildBorderlessRippleDrawable(style)
         }
 
-        val r = Color.red(accentColor)
-        val g = Color.green(accentColor)
-        val b = Color.blue(accentColor)
+        val luminousAccent = brightenAccent(accentColor)
+        val effectiveRingAccent = if (useCustomAccent) luminousAccent else getStyleSignatureColor(style)
+        val r = Color.red(effectiveRingAccent)
+        val g = Color.green(effectiveRingAccent)
+        val b = Color.blue(effectiveRingAccent)
 
         fun applyCircleGeometry(gd: GradientDrawable) {
             // Circular ring across all ring styles (never outer square/rounded-rect box)
@@ -342,39 +523,42 @@ object PanelIconStyleHelper {
                 applyCircleGeometry(this)
                 when {
                     isEmpty -> {
-                        setColor(Color.argb(26, 255, 255, 255))
-                        setStroke((0.8f * density).toInt().coerceAtLeast(1), Color.argb(30, 255, 255, 255))
+                        setColor(Color.argb(140, 34, 26, 31))
+                        setStroke(0, Color.TRANSPARENT)
                     }
                     isHighlighted -> {
-                        setColor(Color.parseColor("#A8C7FA"))
-                        setStroke((1.0f * density).toInt().coerceAtLeast(1), Color.parseColor("#D3E3FD"))
+                        val activeFill = if (useCustomAccent) luminousAccent else Color.parseColor("#A8C7FA")
+                        setColor(activeFill)
+                        setStroke(0, Color.TRANSPARENT)
                     }
                     else -> {
-                        // Clean subtle neutral/translucent circle over the purple Quick Settings panel
-                        setColor(Color.argb(46, 255, 255, 255))
-                        setStroke((0.9f * density).toInt().coerceAtLeast(1), Color.argb(44, 255, 255, 255))
+                        // Solid dark cocoa-charcoal circle with zero border matching Quick Settings reference
+                        setColor(QUICK_SETTINGS_TILE_COLOR)
+                        setStroke(0, Color.TRANSPARENT)
                     }
                 }
             }
             "Pure Liquid" -> {
+                val rimColor = if (useCustomAccent) {
+                    mixColor(Color.WHITE, luminousAccent, 0.55f, alphaOverride = if (isEmpty) 55 else 135)
+                } else {
+                    Color.argb(if (isEmpty) 46 else 90, 255, 255, 255)
+                }
                 val waterGlass = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(
-                        Color.argb(if (isEmpty) 14 else 36, 255, 255, 255), // ~0.14f water specular
-                        Color.argb(if (isEmpty) 10 else 20, 232, 248, 255), // ~0.08f clear water center
-                        Color.argb(if (isEmpty) 14 else 30, 255, 255, 255)  // ~0.12f lower refraction
+                        Color.argb(if (isEmpty) 14 else 28, 255, 255, 255), // ~0.10f water specular
+                        Color.argb(if (isEmpty) 10 else 24, 240, 248, 255), // ~0.10f clear water center
+                        Color.argb(if (isEmpty) 14 else 26, 255, 255, 255)  // ~0.10f lower rim sheen
                     )
                 ).apply {
                     applyCircleGeometry(this)
-                    setStroke(
-                        (1.1f * density).toInt().coerceAtLeast(1),
-                        Color.argb(if (isEmpty) 50 else 90, 255, 255, 255) // ~0.35f water-droplet rim
-                    )
+                    setStroke((1.1f * density).toInt().coerceAtLeast(1), rimColor)
                 }
                 val specularRim = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(
-                        Color.argb(44, 255, 255, 255),
+                        Color.argb(40, 255, 255, 255),
                         Color.argb(8, 255, 255, 255),
                         Color.TRANSPARENT
                     )
@@ -389,15 +573,19 @@ object PanelIconStyleHelper {
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(
                         if (isEmpty) Color.parseColor("#FF475569") else Color.parseColor("#FFF8FAFC"),
-                        if (isEmpty) Color.parseColor("#FF334155") else Color.parseColor("#FFCBD5E1"),
-                        if (isEmpty) Color.parseColor("#FF1E293B") else Color.parseColor("#FF94A3B8"),
+                        if (isEmpty) Color.parseColor("#FF334155") else if (useCustomAccent) mixColor(Color.parseColor("#FFCBD5E1"), luminousAccent, 0.22f) else Color.parseColor("#FFCBD5E1"),
+                        if (isEmpty) Color.parseColor("#FF1E293B") else if (useCustomAccent) mixColor(Color.parseColor("#FF94A3B8"), luminousAccent, 0.26f) else Color.parseColor("#FF94A3B8"),
                         if (isEmpty) Color.parseColor("#FF334155") else Color.parseColor("#FFE2E8F0")
                     )
                 ).apply {
                     applyCircleGeometry(this)
                     setStroke(
                         (1.6f * density).toInt().coerceAtLeast(1),
-                        if (isHighlighted) accentColor else Color.parseColor("#FFFFFF")
+                        when {
+                            isHighlighted && useCustomAccent -> luminousAccent
+                            useCustomAccent -> mixColor(Color.WHITE, luminousAccent, 0.55f)
+                            else -> Color.WHITE
+                        }
                     )
                 }
                 val topRim = GradientDrawable(
@@ -406,74 +594,55 @@ object PanelIconStyleHelper {
                 ).apply { applyCircleGeometry(this) }
                 LayerDrawable(arrayOf(baseSilver, topRim))
             }
-            "Sapphire Gloss" -> {
-                val sapphireBase = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    if (isHighlighted) {
-                        intArrayOf(
-                            Color.parseColor("#FF38BDF8"),
-                            Color.parseColor("#FF2563EB"),
-                            Color.parseColor("#FF1D4ED8")
-                        )
-                    } else {
-                        intArrayOf(
-                            if (isEmpty) Color.parseColor("#FF1E293B") else Color.parseColor("#FF2563EB"),
-                            if (isEmpty) Color.parseColor("#FF0F172A") else Color.parseColor("#FF1D4ED8"),
-                            if (isEmpty) Color.parseColor("#FF0F172A") else Color.parseColor("#FF1E3A8A")
-                        )
-                    }
-                ).apply {
-                    applyCircleGeometry(this)
-                    setStroke(
-                        (1.5f * density).toInt().coerceAtLeast(1),
-                        if (isEmpty) Color.parseColor("#334155") else Color.parseColor("#93C5FD")
-                    )
-                }
-                val sheen = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.argb(145, 255, 255, 255), Color.TRANSPARENT)
-                ).apply { applyCircleGeometry(this) }
-                LayerDrawable(arrayOf(sapphireBase, sheen)).apply {
-                    val inset = (1.5f * density).toInt().coerceAtLeast(1)
-                    setLayerInset(1, inset, inset, inset, inset * 3)
-                }
-            }
             "Vibrant Duo-Tone" -> GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                if (isHighlighted) {
-                    intArrayOf(
-                        Color.parseColor("#FFF43F5E"),
+                when {
+                    isEmpty -> intArrayOf(
+                        Color.parseColor("#FF1E293B"),
+                        Color.parseColor("#FF0F172A"),
+                        Color.parseColor("#FF0F172A")
+                    )
+                    useCustomAccent -> intArrayOf(
+                        mixColor(Color.parseColor("#FF190F2D"), accentColor, 0.28f),
+                        Color.parseColor("#FF1E1B4B"),
+                        mixColor(Color.parseColor("#FF111B33"), luminousAccent, 0.24f)
+                    )
+                    isHighlighted -> intArrayOf(
+                        Color.parseColor("#FFEC4899"),
                         Color.parseColor("#FFA855F7"),
                         Color.parseColor("#FF06B6D4")
                     )
-                } else {
-                    intArrayOf(
-                        if (isEmpty) Color.parseColor("#FF1E293B") else Color.parseColor("#FFEC4899"),
-                        if (isEmpty) Color.parseColor("#FF0F172A") else Color.parseColor("#FF6366F1"),
-                        if (isEmpty) Color.parseColor("#FF0F172A") else Color.parseColor("#FF06B6D4")
+                    else -> intArrayOf(
+                        Color.parseColor("#FFEC4899"),
+                        Color.parseColor("#FF6366F1"),
+                        Color.parseColor("#FF06B6D4")
                     )
                 }
             ).apply {
                 applyCircleGeometry(this)
                 setStroke(
                     (1.4f * density).toInt().coerceAtLeast(1),
-                    if (isEmpty) Color.parseColor("#334155") else Color.parseColor("#F9A8D4")
+                    when {
+                        isEmpty -> Color.parseColor("#334155")
+                        useCustomAccent -> luminousAccent
+                        else -> Color.parseColor("#F9A8D4")
+                    }
                 )
             }
             "Chrome Gloss Circle" -> {
                 val metallicBase = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(
-                        Color.parseColor("#FF94A3B8"),
+                        if (useCustomAccent) mixColor(Color.parseColor("#FF94A3B8"), luminousAccent, 0.28f) else Color.parseColor("#FF94A3B8"),
                         Color.parseColor("#FF1E293B"),
-                        Color.parseColor("#FF64748B"),
+                        if (useCustomAccent) mixColor(Color.parseColor("#FF64748B"), luminousAccent, 0.28f) else Color.parseColor("#FF64748B"),
                         Color.parseColor("#FF0F172A")
                     )
                 ).apply {
                     applyCircleGeometry(this)
                     setStroke(
                         (1.5f * density).toInt().coerceAtLeast(1),
-                        if (isHighlighted) accentColor else Color.parseColor("#F1F5F9")
+                        if (useCustomAccent) luminousAccent else Color.parseColor("#F1F5F9")
                     )
                 }
                 val glossSheen = GradientDrawable(
@@ -494,6 +663,12 @@ object PanelIconStyleHelper {
                     GradientDrawable.Orientation.TL_BR,
                     if (isEmpty) {
                         intArrayOf(Color.parseColor("#FF334155"), Color.parseColor("#FF475569"))
+                    } else if (useCustomAccent) {
+                        intArrayOf(
+                            luminousAccent,
+                            Color.parseColor("#FFA855F7"),
+                            mixColor(Color.parseColor("#FF38BDF8"), luminousAccent, 0.50f)
+                        )
                     } else {
                         intArrayOf(
                             Color.parseColor("#FF22D3EE"),
@@ -503,19 +678,21 @@ object PanelIconStyleHelper {
                         )
                     }
                 ).apply { applyCircleGeometry(this) }
-                val lightCrystal = isColorLight(accentColor)
+                val lightCrystal = useCustomAccent && isColorLight(accentColor)
                 val innerCrystal = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     when {
                         isEmpty -> intArrayOf(Color.parseColor("#FF1E293B"), Color.parseColor("#FF0F172A"))
-                        lightCrystal -> intArrayOf(Color.parseColor("#FFF8FAFC"), Color.parseColor("#FFE0F2FE"))
+                        lightCrystal -> intArrayOf(Color.parseColor("#FFF8FAFC"), mixColor(Color.parseColor("#FFE0F2FE"), luminousAccent, 0.22f))
+                        useCustomAccent -> intArrayOf(Color.parseColor("#F5111827"), mixColor(Color.parseColor("#F51E1B4B"), accentColor, 0.22f, alphaOverride = 245))
                         else -> intArrayOf(Color.parseColor("#F5111827"), Color.parseColor("#F51E1B4B"))
                     }
                 ).apply {
                     applyCircleGeometry(this)
                     setStroke(
                         (0.9f * density).toInt().coerceAtLeast(1),
-                        Color.argb(145, 255, 255, 255)
+                        if (useCustomAccent) mixColor(Color.WHITE, luminousAccent, 0.55f, alphaOverride = 180)
+                        else Color.argb(145, 255, 255, 255)
                     )
                 }
                 val ringPx = (1.8f * density).toInt().coerceAtLeast(1)
@@ -524,15 +701,17 @@ object PanelIconStyleHelper {
                 }
             }
             "Solar Neon Ring" -> {
+                val solarRim = if (useCustomAccent) luminousAccent else Color.parseColor("#FBBF24")
+                val solarCore = if (useCustomAccent) luminousAccent else Color.parseColor("#22D3EE")
                 val outerHalo = GradientDrawable().apply {
                     applyCircleGeometry(this)
-                    setColor(Color.argb(if (isHighlighted) 120 else 44, 245, 158, 11))
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#FBBF24"))
+                    setColor(Color.argb(if (isHighlighted) 120 else 44, Color.red(solarRim), Color.green(solarRim), Color.blue(solarRim)))
+                    setStroke((1.6f * density).toInt().coerceAtLeast(1), solarRim)
                 }
                 val innerCore = GradientDrawable().apply {
                     applyCircleGeometry(this)
                     setColor(Color.parseColor("#F20F172A"))
-                    setStroke((1.4f * density).toInt().coerceAtLeast(1), Color.parseColor("#22D3EE"))
+                    setStroke((1.4f * density).toInt().coerceAtLeast(1), solarCore)
                 }
                 val insetPx = (2f * density).toInt().coerceAtLeast(1)
                 LayerDrawable(arrayOf(outerHalo, innerCore)).apply {
@@ -540,17 +719,23 @@ object PanelIconStyleHelper {
                 }
             }
             "Neon Glow Icons" -> {
+                val coreColor = if (useCustomAccent) luminousAccent else Color.parseColor("#22D3EE")
+                val auraStroke = if (useCustomAccent) {
+                    Color.argb(175, Color.red(luminousAccent), Color.green(luminousAccent), Color.blue(luminousAccent))
+                } else {
+                    Color.argb(175, 168, 85, 247)
+                }
                 val aura = GradientDrawable().apply {
                     applyCircleGeometry(this)
-                    setColor(Color.argb(if (isHighlighted) 110 else 44, 34, 211, 238))
-                    setStroke((1.6f * density).toInt().coerceAtLeast(1), Color.argb(145, 168, 85, 247))
+                    setColor(Color.argb(if (isHighlighted) 110 else 44, Color.red(coreColor), Color.green(coreColor), Color.blue(coreColor)))
+                    setStroke((1.6f * density).toInt().coerceAtLeast(1), auraStroke)
                 }
                 val core = GradientDrawable().apply {
                     applyCircleGeometry(this)
                     setColor(Color.parseColor("#EB090F20"))
                     setStroke(
                         (1.5f * density).toInt().coerceAtLeast(1),
-                        if (isEmpty) Color.parseColor("#334155") else Color.parseColor("#22D3EE")
+                        if (isEmpty) Color.parseColor("#334155") else coreColor
                     )
                 }
                 val insetPx = (1.5f * density).toInt().coerceAtLeast(1)
@@ -560,11 +745,15 @@ object PanelIconStyleHelper {
             }
             "Duo-Tone Vibrant" -> GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                if (isHighlighted) {
-                    intArrayOf(accentColor, Color.parseColor("#FF7C3AED"))
-                } else {
-                    intArrayOf(
-                        Color.argb(145, r, g, b),
+                when {
+                    isEmpty -> intArrayOf(Color.parseColor("#FF1E293B"), Color.parseColor("#FF0F172A"))
+                    useCustomAccent -> intArrayOf(
+                        mixColor(Color.parseColor("#FF131C31"), accentColor, 0.28f),
+                        Color.parseColor("#FF1E1336")
+                    )
+                    isHighlighted -> intArrayOf(Color.parseColor("#FF00E5FF"), Color.parseColor("#FF7C3AED"))
+                    else -> intArrayOf(
+                        Color.argb(145, 0, 229, 255),
                         Color.argb(145, 168, 85, 247)
                     )
                 }
@@ -572,15 +761,22 @@ object PanelIconStyleHelper {
                 applyCircleGeometry(this)
                 setStroke(
                     (1.4f * density).toInt().coerceAtLeast(1),
-                    if (isEmpty) Color.parseColor("#334155") else accentColor
+                    if (isEmpty) Color.parseColor("#334155") else if (useCustomAccent) luminousAccent else Color.parseColor("#A855F7")
                 )
             }
             "Bold Sharp Outline" -> GradientDrawable().apply {
                 applyCircleGeometry(this)
-                setColor(if (isHighlighted) Color.parseColor("#FF1E293B") else Color.parseColor("#EE0B101B"))
+                setColor(
+                    if (isHighlighted) mixColor(Color.parseColor("#FF1E293B"), effectiveRingAccent, 0.35f)
+                    else Color.parseColor("#EE0B101B")
+                )
                 setStroke(
                     (2.2f * density).toInt().coerceAtLeast(1),
-                    if (isEmpty) Color.parseColor("#475569") else if (isHighlighted) accentColor else Color.parseColor("#F8FAFC")
+                    when {
+                        isEmpty -> Color.parseColor("#475569")
+                        useCustomAccent -> luminousAccent
+                        else -> Color.parseColor("#F8FAFC")
+                    }
                 )
             }
             "Liquid Chrome / Metallic" -> {
@@ -588,7 +784,8 @@ object PanelIconStyleHelper {
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(
                         Color.parseColor("#E61E293B"),
-                        Color.parseColor("#E664748B"),
+                        if (useCustomAccent) mixColor(Color.parseColor("#E664748B"), luminousAccent, 0.28f, alphaOverride = 230)
+                        else Color.parseColor("#E664748B"),
                         Color.parseColor("#E6334155"),
                         Color.parseColor("#E61E293B")
                     )
@@ -596,53 +793,73 @@ object PanelIconStyleHelper {
                     applyCircleGeometry(this)
                     setStroke(
                         (1.5f * density).toInt().coerceAtLeast(1),
-                        if (isEmpty) Color.parseColor("#475569") else if (isHighlighted) Color.WHITE else Color.parseColor("#93C5FD")
+                        when {
+                            isEmpty -> Color.parseColor("#475569")
+                            useCustomAccent -> luminousAccent
+                            isHighlighted -> Color.WHITE
+                            else -> Color.parseColor("#93C5FD")
+                        }
                     )
                 }
                 val rim = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.argb(95, 224, 242, 254), Color.TRANSPARENT)
+                    intArrayOf(
+                        if (useCustomAccent) Color.argb(110, r, g, b) else Color.argb(110, 224, 242, 254),
+                        Color.TRANSPARENT
+                    )
                 ).apply { applyCircleGeometry(this) }
                 LayerDrawable(arrayOf(chrome, rim))
             }
             "Soft Pastel Pill" -> GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                if (isHighlighted) {
-                    intArrayOf(Color.parseColor("#FF4F46E5"), Color.parseColor("#FF7C3AED"))
-                } else {
-                    intArrayOf(Color.parseColor("#CC312E59"), Color.parseColor("#CC3B2E58"))
+                when {
+                    isEmpty -> intArrayOf(Color.parseColor("#FF1E293B"), Color.parseColor("#FF0F172A"))
+                    useCustomAccent -> intArrayOf(
+                        mixColor(Color.parseColor("#CC312E59"), accentColor, 0.25f, alphaOverride = 204),
+                        Color.parseColor("#CC2A2246")
+                    )
+                    isHighlighted -> intArrayOf(Color.parseColor("#FFC4B5FD"), Color.parseColor("#FF7C3AED"))
+                    else -> intArrayOf(
+                        Color.parseColor("#CC312E59"),
+                        Color.parseColor("#CC3B2E58")
+                    )
                 }
             ).apply {
                 applyCircleGeometry(this)
                 setStroke(
                     (1.3f * density).toInt().coerceAtLeast(1),
-                    if (isEmpty) Color.parseColor("#475569") else Color.parseColor("#DDD6FE")
+                    if (isEmpty) Color.parseColor("#475569") else if (useCustomAccent) luminousAccent else Color.parseColor("#DDD6FE")
                 )
             }
             "Liquid Glass" -> GradientDrawable().apply {
                 applyCircleGeometry(this)
                 setColor(
-                    if (isHighlighted) accentColor
-                    else Color.argb(if (isEmpty) 22 else 46, 255, 255, 255)
+                    when {
+                        isHighlighted -> if (useCustomAccent) luminousAccent else Color.argb(135, 255, 255, 255)
+                        useCustomAccent -> Color.argb(if (isEmpty) 22 else 46, r, g, b)
+                        else -> Color.argb(if (isEmpty) 22 else 46, 255, 255, 255)
+                    }
                 )
                 setStroke(
                     (1.1f * density).toInt().coerceAtLeast(1),
-                    Color.argb(if (isEmpty) 50 else 135, 255, 255, 255)
+                    if (useCustomAccent) mixColor(Color.WHITE, luminousAccent, 0.65f, alphaOverride = if (isEmpty) 50 else 160)
+                    else Color.argb(if (isEmpty) 50 else 145, 255, 255, 255)
                 )
             }
             "Cyber Outline" -> GradientDrawable().apply {
                 // Only Cyber Outline keeps the rounded-square neon outline (no inner circle ring)
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = cornerRadiusDp.coerceAtLeast(10f) * density
-                setColor(if (isHighlighted) accentColor else Color.TRANSPARENT)
+                val cyberAccent = if (useCustomAccent) luminousAccent else NEO_GLOW_DEFAULT_CYAN
+                setColor(if (isHighlighted) cyberAccent else Color.TRANSPARENT)
                 setStroke(
                     (1.8f * density).toInt().coerceAtLeast(1),
-                    if (isEmpty) Color.parseColor("#334155") else accentColor
+                    if (isEmpty) Color.parseColor("#334155") else cyberAccent
                 )
             }
             else -> GradientDrawable().apply {
                 applyCircleGeometry(this)
-                setColor(if (isHighlighted) accentColor else Color.argb(42, r, g, b))
+                setColor(if (isHighlighted) effectiveRingAccent else Color.argb(42, r, g, b))
                 setStroke((1.1f * density).toInt().coerceAtLeast(1), Color.argb(95, r, g, b))
             }
         }
@@ -654,8 +871,8 @@ object PanelIconStyleHelper {
     }
 
     /**
-     * Renders an icon into [imageView], wrapping bare "Neo Glow" icons in a soft Gaussian
-     * neon-glow aura drawable (with zero circle/square container) and applying crisp solid
+     * Renders an icon into [imageView], wrapping bare icons ("Neo Glow", "Sapphire Gloss") and
+     * "Pure Liquid" icons in a soft luminous Gaussian glow aura drawable, and applying crisp solid
      * vector tinting on all other styles.
      */
     fun applyIconDrawableWithStyle(
@@ -665,7 +882,8 @@ object PanelIconStyleHelper {
         accentColor: Int,
         iconTint: Int,
         density: Float,
-        isEmpty: Boolean = false
+        isEmpty: Boolean = false,
+        useCustomAccent: Boolean = false
     ) {
         if ((isBareIconStyle(style) || style == "Pure Liquid") && !isEmpty) {
             val base = runCatching {
@@ -673,13 +891,10 @@ object PanelIconStyleHelper {
             }.getOrNull()
             if (base != null) {
                 val tinted = base.mutate().apply { setTint(iconTint) }
-                val glowColor = if (style == "Pure Liquid") {
-                    // Subtle dark crystal halo ensures crisp legibility on ultra-clear water glass over light wallpapers
-                    Color.argb(115, 15, 23, 42)
-                } else if (isColorLight(accentColor)) {
-                    accentColor
-                } else {
-                    Color.parseColor("#22D3EE")
+                val glowColor = when (style) {
+                    "Pure Liquid" -> if (useCustomAccent) brightenAccent(accentColor) else Color.argb(135, 15, 23, 42)
+                    "Sapphire Gloss" -> if (useCustomAccent) brightenAccent(accentColor) else Color.parseColor("#2563EB")
+                    else -> if (useCustomAccent) brightenAccent(accentColor) else NEO_GLOW_DEFAULT_CYAN
                 }
                 imageView.colorFilter = null
                 imageView.imageTintList = null
@@ -692,23 +907,54 @@ object PanelIconStyleHelper {
         imageView.setColorFilter(iconTint, PorterDuff.Mode.SRC_IN)
     }
 
+    fun applyPanelOuterGlow(
+        panelView: View,
+        style: String,
+        accentColor: Int,
+        density: Float,
+        useCustomAccent: Boolean = false
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (style == "Neo Glow") {
+                val neonGlow = if (useCustomAccent) brightenAccent(accentColor) else NEO_GLOW_DEFAULT_CYAN
+                panelView.outlineAmbientShadowColor = neonGlow
+                panelView.outlineSpotShadowColor = neonGlow
+                panelView.elevation = 14f * density
+            } else {
+                panelView.outlineAmbientShadowColor = Color.BLACK
+                panelView.outlineSpotShadowColor = Color.BLACK
+                panelView.elevation = 10f * density
+            }
+        }
+    }
+
     fun styleToolbarIconButton(
         button: ImageButton,
         style: String,
         action: SelectionToolbarHelper.ToolbarAction,
         accentColor: Int,
         density: Float,
-        isCopyAction: Boolean = false
+        isCopyAction: Boolean = false,
+        showIconCircles: Boolean = SelectionToolbarHelper.isShowToolbarIconCirclesEnabled(button.context),
+        useCustomAccent: Boolean = isApplyCustomAccentColorEnabled(button.context)
     ) {
         // Every button in the Screen Text Copy Toolbar (including Copy) uses the exact same
-        // circular/rounded-square background, border, size, and icon tint with zero special highlight.
-        val effectiveTint = resolveIconTint(
+        // circular/rounded-square background (or bare icon when circles toggle is OFF), size, and tint.
+        val rawTint = resolveIconTint(
             style = style,
             accentColor = accentColor,
             isEmpty = false,
             isHighlighted = false,
-            defaultTint = Color.WHITE
+            defaultTint = Color.WHITE,
+            useCustomAccent = useCustomAccent
         )
+        val effectiveTint = if (!showIconCircles && !isBareIconStyle(style) &&
+            (style == "Chrome Metallic" || (style == "Aurora Crystal" && useCustomAccent && isColorLight(accentColor)))
+        ) {
+            resolvePanelAccentColor(style, accentColor, useCustomAccent)
+        } else {
+            rawTint
+        }
         applyIconDrawableWithStyle(
             imageView = button,
             iconRes = action.iconRes,
@@ -716,18 +962,24 @@ object PanelIconStyleHelper {
             accentColor = accentColor,
             iconTint = effectiveTint,
             density = density,
-            isEmpty = false
+            isEmpty = false,
+            useCustomAccent = useCustomAccent
         )
         val isSquareOutline = isRoundedSquareOutlineStyle(style)
-        button.background = buildIconBadgeDrawable(
-            style = style,
-            accentColor = accentColor,
-            density = density,
-            isEmpty = false,
-            isHighlighted = false,
-            cornerRadiusDp = if (isSquareOutline) 10f else 16f,
-            isCircularRing = !isSquareOutline
-        )
+        button.background = if (!showIconCircles || isBareIconStyle(style)) {
+            buildBorderlessRippleDrawable(style)
+        } else {
+            buildIconBadgeDrawable(
+                style = style,
+                accentColor = accentColor,
+                density = density,
+                isEmpty = false,
+                isHighlighted = false,
+                cornerRadiusDp = if (isSquareOutline) 10f else 16f,
+                isCircularRing = !isSquareOutline,
+                useCustomAccent = useCustomAccent
+            )
+        }
     }
 
     fun styleInlineOverlayContainers(
@@ -748,24 +1000,28 @@ object PanelIconStyleHelper {
         etCutoutBrowserAiQuestion: EditText,
         utilityButtons: List<ImageButton>
     ) {
+        val useCustomAccent = isApplyCustomAccentColorEnabled(context)
         val isLight = isLightPanelStyle(style)
         val darkInk = getDarkAdaptiveColor(accentColor)
         val primaryTextColor = if (isLight) Color.parseColor("#0F172A") else Color.parseColor("#F8FAFC")
         val hintTextColor = if (isLight) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
 
-        controlsPill.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 24f)
-        statusPill.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 18f)
+        controlsPill.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 24f, useCustomAccent = useCustomAccent)
+        applyPanelOuterGlow(controlsPill, style, accentColor, density, useCustomAccent = useCustomAccent)
+        statusPill.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 18f, useCustomAccent = useCustomAccent)
         statusPill.setTextColor(primaryTextColor)
-        langDropdown.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 14f)
+        langDropdown.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 14f, useCustomAccent = useCustomAccent)
 
         wordActionBar.tag = "word_toolbar_panel_$style"
-        wordActionBar.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 18f)
+        wordActionBar.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 18f, useCustomAccent = useCustomAccent)
+        applyPanelOuterGlow(wordActionBar, style, accentColor, density, useCustomAccent = useCustomAccent)
 
-        wordTranslateBubble.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 16f)
+        wordTranslateBubble.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 16f, useCustomAccent = useCustomAccent)
         tvWordTranslated.setTextColor(primaryTextColor)
 
         cutoutBar.tag = "cutout_toolbar_panel_$style"
-        cutoutBar.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 18f)
+        cutoutBar.background = buildPanelBackground(style, accentColor, density, cornerRadiusDp = 18f, useCustomAccent = useCustomAccent)
+        applyPanelOuterGlow(cutoutBar, style, accentColor, density, useCustomAccent = useCustomAccent)
 
         val inputBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -795,22 +1051,84 @@ object PanelIconStyleHelper {
             }
         }
 
+        val showIconCircles = SelectionToolbarHelper.isShowToolbarIconCirclesEnabled(context)
+        val rawUniformTint = resolveIconTint(
+            style = style,
+            accentColor = accentColor,
+            isEmpty = false,
+            isHighlighted = false,
+            defaultTint = Color.WHITE,
+            useCustomAccent = useCustomAccent
+        )
+        val uniformTint = if (!showIconCircles && !isBareIconStyle(style) &&
+            (style == "Chrome Metallic" || (style == "Aurora Crystal" && useCustomAccent && isColorLight(accentColor)))
+        ) {
+            resolvePanelAccentColor(style, accentColor, useCustomAccent)
+        } else {
+            rawUniformTint
+        }
+        val isSquareOutline = isRoundedSquareOutlineStyle(style)
+        val btnSizeDp = (getIconCircleSizeDp(context).toFloat() * getShortcutIconPresetScale(context))
+            .coerceIn(26f, 34f)
+        val btnSizePx = (btnSizeDp * density).toInt()
+        val btnPadPx = ((btnSizeDp * 0.20f) * density).toInt().coerceIn((5 * density).toInt(), (8 * density).toInt())
+        val btnMarginPx = (2 * density).toInt()
         utilityButtons.forEach { btn ->
-            btn.setColorFilter(
-                resolveIconTint(style, accentColor, isEmpty = false, isHighlighted = false, defaultTint = accentColor),
-                PorterDuff.Mode.SRC_IN
-            )
-            val isSquareOutline = isRoundedSquareOutlineStyle(style)
-            btn.background = buildIconBadgeDrawable(
+            btn.scaleType = ImageView.ScaleType.FIT_CENTER
+            btn.setPadding(btnPadPx, btnPadPx, btnPadPx, btnPadPx)
+            (btn.layoutParams as? LinearLayout.LayoutParams)?.apply {
+                width = btnSizePx
+                height = btnSizePx
+                setMargins(btnMarginPx, 0, btnMarginPx, 0)
+            }
+            applyCurrentDrawableWithStyle(
+                imageView = btn,
                 style = style,
                 accentColor = accentColor,
+                iconTint = uniformTint,
                 density = density,
-                isEmpty = false,
-                isHighlighted = false,
-                cornerRadiusDp = if (isSquareOutline) 10f else 12f,
-                isCircularRing = !isSquareOutline
+                useCustomAccent = useCustomAccent
             )
+            btn.background = if (!showIconCircles || isBareIconStyle(style)) {
+                buildBorderlessRippleDrawable(style)
+            } else {
+                buildIconBadgeDrawable(
+                    style = style,
+                    accentColor = accentColor,
+                    density = density,
+                    isEmpty = false,
+                    isHighlighted = false,
+                    cornerRadiusDp = if (isSquareOutline) 10f else 16f,
+                    isCircularRing = !isSquareOutline,
+                    useCustomAccent = useCustomAccent
+                )
+            }
         }
+    }
+
+    private fun applyCurrentDrawableWithStyle(
+        imageView: ImageView,
+        style: String,
+        accentColor: Int,
+        iconTint: Int,
+        density: Float,
+        useCustomAccent: Boolean = false
+    ) {
+        val current = imageView.drawable
+        if ((isBareIconStyle(style) || style == "Pure Liquid") && current != null && current !is NeonGlowIconDrawable) {
+            val tinted = current.mutate().apply { setTint(iconTint) }
+            val glowColor = when (style) {
+                "Pure Liquid" -> if (useCustomAccent) brightenAccent(accentColor) else Color.argb(135, 15, 23, 42)
+                "Sapphire Gloss" -> if (useCustomAccent) brightenAccent(accentColor) else Color.parseColor("#2563EB")
+                else -> if (useCustomAccent) brightenAccent(accentColor) else NEO_GLOW_DEFAULT_CYAN
+            }
+            imageView.colorFilter = null
+            imageView.imageTintList = null
+            imageView.setImageDrawable(NeonGlowIconDrawable(tinted, glowColor, density))
+            return
+        }
+        imageView.imageTintList = null
+        imageView.setColorFilter(iconTint, PorterDuff.Mode.SRC_IN)
     }
 
     /**
@@ -894,6 +1212,25 @@ object PanelIconStyleHelper {
 
         override fun getIntrinsicWidth(): Int = iconDrawable.intrinsicWidth
         override fun getIntrinsicHeight(): Int = iconDrawable.intrinsicHeight
+    }
+
+    private fun mixColor(c1: Int, c2: Int, ratio: Float, alphaOverride: Int? = null): Int {
+        val t = ratio.coerceIn(0f, 1f)
+        val a = alphaOverride ?: (Color.alpha(c1) + ((Color.alpha(c2) - Color.alpha(c1)) * t)).toInt().coerceIn(0, 255)
+        val r = (Color.red(c1) + ((Color.red(c2) - Color.red(c1)) * t)).toInt().coerceIn(0, 255)
+        val g = (Color.green(c1) + ((Color.green(c2) - Color.green(c1)) * t)).toInt().coerceIn(0, 255)
+        val b = (Color.blue(c1) + ((Color.blue(c2) - Color.blue(c1)) * t)).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
+    }
+
+    private fun brightenAccent(accentColor: Int, minValue: Float = 0.78f): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accentColor, hsv)
+        if (hsv[1] > 0.08f) {
+            hsv[1] = hsv[1].coerceAtLeast(0.45f)
+        }
+        hsv[2] = hsv[2].coerceAtLeast(minValue)
+        return Color.HSVToColor(255, hsv)
     }
 
     private fun isColorLight(color: Int): Boolean {

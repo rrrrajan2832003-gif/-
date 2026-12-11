@@ -394,9 +394,11 @@ class SmartDotTwentyFiveUpgradesTest {
     fun `Upgrade 4 & 6a - Prewarmed Floating WhatsApp stays alive across close-reopen and Find Song blocks ad domains`() {
         assertTrue(FloatingMiniApps.isAdDomainUrl("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"))
         assertTrue(FloatingMiniApps.isAdDomainUrl("https://securepubads.g.doubleclick.net/tag/js/gpt.js"))
-        assertFalse(FloatingMiniApps.isAdDomainUrl("https://www.aha-music.com/identify-songs-music-recognition-online"))
+        assertFalse(FloatingMiniApps.isAdDomainUrl(FloatingMiniApps.SONG_RECOGNIZER_URL))
+        assertEquals("https://www.aha-music.com/identify-songs-music-finder-online", FloatingMiniApps.SONG_RECOGNIZER_URL)
         assertTrue(FloatingMiniApps.SONG_RECOGNIZER_JS.contains("500"))
         assertTrue(FloatingMiniApps.SONG_RECOGNIZER_JS.contains("view details"))
+        assertFalse(FloatingMiniApps.SONG_RECOGNIZER_JS.contains("hum a song"))
 
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val fwm = FloatingWindowManager(appContext, wm)
