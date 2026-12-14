@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -26,9 +27,10 @@ import kotlin.math.roundToInt
 
 /**
  * Performs 100% free screen & phrase translation:
- * - Primary Fast Mode (`preferOnline = true`): Instant parallel HTTP translation via Google Translate free endpoint
- *   (`translate.googleapis.com/translate_a/single?client=gtx`), zero model download wait (< 1 second).
- * - Automatic Fallback / Offline Mode: Free on-device Google ML Kit Translation + Language Identification.
+ * - Primary Fast Mode (`preferOnline = true`): Instant HTTP translation via Google Translate's official
+ *   Web / Chrome-extension endpoint (`clients5.google.com/translate_a/t?client=dict-chrome-ex`,
+ *   falling back to `translate.googleapis.com/translate_a/single?client=webapp`).
+ * - Offline Fallback Mode (for explicit Offline Translate only): On-device Google ML Kit Translation.
  */
 class ScreenTranslateHelper(
     private val languageIdClientFactory: () -> LanguageIdentifier = {
@@ -230,20 +232,42 @@ class ScreenTranslateHelper(
         }
 
         return withContext(Dispatchers.IO) {
-            val encoded = URLEncoder.encode(text, "UTF-8")
-            val url =
-                "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetCode&dt=t&q=$encoded"
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0")
-                .get()
-                .build()
+            val cleanText = text.trim()
+            if (cleanText.isEmpty()) return@withContext null
 
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
-                parseGoogleFreeTranslateJson(body)
+            // Primary: Official Google Translate Chrome-extension neural web engine endpoint
+            val primaryUrl = buildOfficialWebTranslateUrl(targetCode, cleanText)
+            val primaryResult = runCatching {
+                val request = Request.Builder()
+                    .url(primaryUrl)
+                    .header("User-Agent", CHROME_USER_AGENT)
+                    .get()
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string() ?: return@use null
+                    parseClients5TranslateJson(body)
+                }
+            }.getOrNull()
+
+            if (primaryResult != null && primaryResult.first.isNotBlank()) {
+                return@withContext primaryResult
             }
+
+            // Fallback: Google Translate webapp single endpoint with Chrome User-Agent
+            val fallbackUrl = buildWebappFallbackTranslateUrl(targetCode, cleanText)
+            runCatching {
+                val request = Request.Builder()
+                    .url(fallbackUrl)
+                    .header("User-Agent", CHROME_USER_AGENT)
+                    .get()
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string() ?: return@use null
+                    parseGoogleFreeTranslateJson(body)
+                }
+            }.getOrNull()
         }
     }
 
@@ -439,6 +463,19 @@ class ScreenTranslateHelper(
             "Russian"
         )
 
+        private const val CHROME_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+        fun buildOfficialWebTranslateUrl(targetCode: String, text: String): String {
+            val encoded = URLEncoder.encode(text, "UTF-8")
+            return "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=$targetCode&q=$encoded"
+        }
+
+        fun buildWebappFallbackTranslateUrl(targetCode: String, text: String): String {
+            val encoded = URLEncoder.encode(text, "UTF-8")
+            return "https://translate.googleapis.com/translate_a/single?client=webapp&sl=auto&tl=$targetCode&dt=t&q=$encoded"
+        }
+
         /**
          * Smart bi-directional auto-language detection:
          * - Checks if the input text contains Devanagari characters (\u0900..\u097F).
@@ -451,6 +488,66 @@ class ScreenTranslateHelper(
             } else {
                 "hi"
             }
+        }
+
+        fun parseClients5TranslateJson(jsonBody: String): Pair<String, String>? {
+            val trimmed = jsonBody.trim()
+            if (trimmed.isEmpty()) return null
+
+            if (trimmed.startsWith("{")) {
+                val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+                val sentences = obj.optJSONArray("sentences") ?: return null
+                val sb = StringBuilder()
+                for (i in 0 until sentences.length()) {
+                    val item = sentences.optJSONObject(i) ?: continue
+                    sb.append(item.optString("trans", ""))
+                }
+                val translated = sb.toString().trim()
+                if (translated.isEmpty()) return null
+                val detectedSrc = obj.optString("src", "auto").ifBlank { "auto" }
+                return translated to detectedSrc
+            }
+
+            if (trimmed.startsWith("[")) {
+                val arr = runCatching { JSONArray(trimmed) }.getOrNull() ?: return null
+                if (arr.length() == 0) return null
+                val first = arr.opt(0)
+
+                if (first is String) {
+                    val translated = first.trim()
+                    if (translated.isEmpty()) return null
+                    val detectedSrc = (arr.opt(1) as? String)?.takeIf { it.isNotBlank() } ?: "auto"
+                    return translated to detectedSrc
+                }
+
+                if (first is JSONArray) {
+                    if (first.length() > 0 && first.opt(0) is JSONArray) {
+                        return parseGoogleFreeTranslateJson(trimmed)
+                    }
+                    val sb = StringBuilder()
+                    var detectedSrc = "auto"
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONArray(i) ?: continue
+                        sb.append(item.optString(0, ""))
+                        if (detectedSrc == "auto") {
+                            val lang = item.optString(1, "").trim()
+                            if (lang.isNotEmpty() && lang.length <= 12) {
+                                detectedSrc = lang
+                            }
+                        }
+                    }
+                    val translated = sb.toString().trim()
+                    if (translated.isEmpty()) return null
+                    return translated to detectedSrc
+                }
+            }
+
+            if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+                val decoded = runCatching { JSONArray("[$trimmed]").optString(0, "").trim() }.getOrNull()
+                if (!decoded.isNullOrEmpty()) return decoded to "auto"
+            }
+
+            return null
         }
 
         fun parseGoogleFreeTranslateJson(jsonBody: String): Pair<String, String>? {

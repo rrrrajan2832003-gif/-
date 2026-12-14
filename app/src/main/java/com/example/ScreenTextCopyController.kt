@@ -176,6 +176,10 @@ class ScreenTextCopyController(
 
     fun isOverlayShowing(): Boolean = overlayController?.isShowing() == true
 
+    fun refreshToolbarIconSizes() {
+        overlayController?.refreshToolbarIconSizes()
+    }
+
     @androidx.annotation.VisibleForTesting
     internal fun isImageRegionTranslateShowing(): Boolean = imageRegionTranslateOverlay?.isShowing() == true
 
@@ -764,8 +768,7 @@ class ScreenTextCopyController(
                 context = context,
                 windowManager = wm,
                 clipboardManager = clipboardManager,
-                translateHelperProvider = { getOrCreateTranslateHelper() },
-                customSpeakHandler = customSpeakHandler
+                translateHelperProvider = { getOrCreateTranslateHelper() }
             ).also { miniTextTranslatePopupOverlay = it }
             popup.show(
                 selectedText = cleanText,
@@ -865,8 +868,7 @@ class ScreenTextCopyController(
             windowManager = wm,
             clipboardManager = clipboardManager,
             ocrHelperProvider = { getOrCreateOcrHelper() },
-            translateHelperProvider = { getOrCreateTranslateHelper() },
-            customSpeakHandler = customSpeakHandler
+            translateHelperProvider = { getOrCreateTranslateHelper() }
         ).also { imageRegionTranslateOverlay = it }
 
         overlay.show(

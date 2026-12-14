@@ -5143,6 +5143,7 @@ class FloatingService : Service() {
             bindSidebarTabs(popupRoot, activeAccent, currentDensity)
             bindCustomShortcutsGrid(popupRoot, activeAccent, currentDensity)
         }
+        screenTextCopyController?.refreshToolbarIconSizes()
         syncShakeTorchListener()
     }
 

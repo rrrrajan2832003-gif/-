@@ -60,8 +60,7 @@ class ImageRegionTranslateOverlay(
     private val windowManager: WindowManager,
     private val clipboardManager: ClipboardManager,
     private val ocrHelperProvider: () -> ScreenOcrHelper,
-    private val translateHelperProvider: () -> ScreenTranslateHelper,
-    private val customSpeakHandler: ((String) -> Unit)? = null
+    private val translateHelperProvider: () -> ScreenTranslateHelper
 ) {
 
     private var rootScrim: FrameLayout? = null
@@ -79,6 +78,9 @@ class ImageRegionTranslateOverlay(
 
     @VisibleForTesting
     internal fun getOverlayRootView(): View? = rootScrim
+
+    @VisibleForTesting
+    internal fun getCardContainerView(): View? = cardContainer
 
     @VisibleForTesting
     internal fun getRenderedTranslatedNodes(): List<ScreenTranslateHelper.TranslatedNode> =
@@ -137,6 +139,19 @@ class ImageRegionTranslateOverlay(
             }
         }
 
+        val popupWrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val wrapperLp = FrameLayout.LayoutParams(
+            maxCardW,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        )
+
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
@@ -154,15 +169,13 @@ class ImageRegionTranslateOverlay(
                 (10 * density).toInt(),
                 (10 * density).toInt()
             )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
-        val cardLp = FrameLayout.LayoutParams(
-            maxCardW,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
-        )
-
-        // Header Bar: Lang badge + Copy All + Listen (TTS) + Close (X)
+        // Header Bar inside card: Lang badge + Close (X) only
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -196,74 +209,6 @@ class ImageRegionTranslateOverlay(
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
 
-        val btnCopyAll = LinearLayout(context).apply {
-            id = R.id.btn_region_translate_copy
-            tag = "region_translate_copy_all"
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = true
-            contentDescription = "Copy all translated text"
-            TooltipCompat.setTooltipText(this, "Copy All")
-            minimumWidth = (48 * density).toInt()
-            minimumHeight = (48 * density).toInt()
-            setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
-                setColor(Color.parseColor("#1E293B"))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                (40 * density).toInt()
-            ).apply {
-                marginEnd = (6 * density).toInt()
-            }
-
-            val icon = ImageView(context).apply {
-                setImageResource(R.drawable.ic_ocr_copy)
-                setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
-                contentDescription = null
-                layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt()).apply {
-                    marginEnd = (5 * density).toInt()
-                }
-            }
-            val label = TextView(context).apply {
-                text = "Copy"
-                textSize = 11.5f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#F8FAFC"))
-            }
-            addView(icon)
-            addView(label)
-            setOnClickListener {
-                copyAllTranslatedText(serviceScope)
-            }
-        }
-
-        val btnSpeak = ImageButton(context).apply {
-            id = R.id.btn_region_translate_speak
-            tag = "region_translate_listen"
-            setImageResource(R.drawable.ic_toolbar_speak)
-            setColorFilter(Color.parseColor("#F8FAFC"), PorterDuff.Mode.SRC_IN)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            contentDescription = "Listen to translation"
-            TooltipCompat.setTooltipText(this, "Listen")
-            isClickable = true
-            isFocusable = true
-            setPadding((10 * density).toInt(), (10 * density).toInt(), (10 * density).toInt(), (10 * density).toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E293B"))
-            }
-            layoutParams = LinearLayout.LayoutParams((40 * density).toInt(), (40 * density).toInt()).apply {
-                marginEnd = (6 * density).toInt()
-            }
-            setOnClickListener {
-                speakCombinedTranslation()
-            }
-        }
-
         val btnClose = ImageButton(context).apply {
             id = R.id.btn_region_translate_close
             tag = "region_translate_close"
@@ -288,8 +233,6 @@ class ImageRegionTranslateOverlay(
 
         header.addView(badge)
         header.addView(spacer)
-        header.addView(btnCopyAll)
-        header.addView(btnSpeak)
         header.addView(btnClose)
 
         val previewFrame = FrameLayout(context).apply {
@@ -309,7 +252,7 @@ class ImageRegionTranslateOverlay(
             context = context,
             bitmap = bitmapCopy,
             maxCanvasWidthPx = maxCardW - (20 * density).toInt(),
-            maxCanvasHeightPx = (screenH * 0.58f).toInt().coerceAtLeast((220 * density).toInt()),
+            maxCanvasHeightPx = (screenH * 0.56f).toInt().coerceAtLeast((220 * density).toInt()),
             onLineTapped = { lineText ->
                 copyTextAndRecord(lineText)
                 Toast.makeText(context, context.getString(R.string.screen_copy_copied), Toast.LENGTH_SHORT).show()
@@ -345,9 +288,41 @@ class ImageRegionTranslateOverlay(
 
         card.addView(header)
         card.addView(previewFrame)
-        scrim.addView(card, cardLp)
 
-        // Allow dragging the floating card around by its header row
+        // Standalone floating circular Copy button placed cleanly outside the bottom edge of the box
+        val copyBtnSizePx = (48 * density).toInt()
+        val copyPadPx = (13 * density).toInt()
+        val btnCopyAll = ImageButton(context).apply {
+            id = R.id.btn_region_translate_copy
+            tag = "region_translate_copy_all"
+            setImageResource(R.drawable.ic_ocr_copy)
+            setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Copy all translated text"
+            TooltipCompat.setTooltipText(this, "Copy")
+            isClickable = true
+            isFocusable = true
+            elevation = 12f * density
+            setPadding(copyPadPx, copyPadPx, copyPadPx, copyPadPx)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+                setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(copyBtnSizePx, copyBtnSizePx).apply {
+                topMargin = (12 * density).toInt()
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            setOnClickListener {
+                copyAllTranslatedText(serviceScope)
+            }
+        }
+
+        popupWrapper.addView(card)
+        popupWrapper.addView(btnCopyAll)
+        scrim.addView(popupWrapper, wrapperLp)
+
+        // Allow dragging the floating box + attached external Copy button around by its header row
         var dragDownX = 0f
         var dragDownY = 0f
         var startTransX = 0f
@@ -357,16 +332,16 @@ class ImageRegionTranslateOverlay(
                 MotionEvent.ACTION_DOWN -> {
                     dragDownX = ev.rawX
                     dragDownY = ev.rawY
-                    startTransX = card.translationX
-                    startTransY = card.translationY
+                    startTransX = popupWrapper.translationX
+                    startTransY = popupWrapper.translationY
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - dragDownX
                     val dy = ev.rawY - dragDownY
                     if (abs(dx) > 4f * density || abs(dy) > 4f * density) {
-                        card.translationX = startTransX + dx
-                        card.translationY = startTransY + dy
+                        popupWrapper.translationX = startTransX + dx
+                        popupWrapper.translationY = startTransY + dy
                         true
                     } else {
                         false
@@ -429,14 +404,17 @@ class ImageRegionTranslateOverlay(
         val overlayScope = CoroutineScope(Dispatchers.Main.immediate + job)
 
         overlayScope.launch {
-            val recognizedLines: List<SmartDotAccessibilityService.ScreenTextNode> = withContext(Dispatchers.Default) {
+            val recognizedBlocks: List<SmartDotAccessibilityService.ScreenTextNode> = withContext(Dispatchers.Default) {
                 val fromOcr = if (bitmap != null && !bitmap.isRecycled) {
                     runCatching {
-                        ocrHelperProvider().recognizeInMemoryBitmap(
+                        val ocr = ocrHelperProvider().recognizeInMemoryBitmap(
                             bitmap = bitmap,
                             targetScreenWidth = bitmap.width,
                             targetScreenHeight = bitmap.height
-                        ).lineNodes
+                        )
+                        ocr.blockNodes.ifEmpty {
+                            ScreenOcrHelper.groupLinesIntoParagraphBlocks(ocr.lineNodes)
+                        }
                     }.getOrElse { e ->
                         Log.w(TAG, "Cropped region OCR failed", e)
                         emptyList()
@@ -444,12 +422,12 @@ class ImageRegionTranslateOverlay(
                 } else {
                     emptyList()
                 }
-                fromOcr.ifEmpty { fallbackNodes }
+                fromOcr.ifEmpty { ScreenOcrHelper.groupLinesIntoParagraphBlocks(fallbackNodes) }
             }
 
             if (token != requestToken || rootScrim == null) return@launch
 
-            if (recognizedLines.isEmpty()) {
+            if (recognizedBlocks.isEmpty()) {
                 langBadgeView?.text = "Region Translate"
                 statusBannerView?.apply {
                     text = context.getString(R.string.cutout_no_text)
@@ -458,7 +436,7 @@ class ImageRegionTranslateOverlay(
                 return@launch
             }
 
-            val combinedSource = recognizedLines.joinToString("\n") { it.text.trim() }
+            val combinedSource = recognizedBlocks.joinToString(" ") { it.text.trim() }
             detectedTargetCode = ScreenTranslateHelper.resolveTargetLanguage(combinedSource)
             langBadgeView?.text = if (detectedTargetCode == "en") {
                 "HI → EN • Translating..."
@@ -468,7 +446,7 @@ class ImageRegionTranslateOverlay(
 
             val helper = translateHelperProvider()
             val finalResults = try {
-                helper.translateLinesBatchOnlineOnly(recognizedLines)
+                helper.translateLinesBatchOnlineOnly(recognizedBlocks)
             } catch (e: Exception) {
                 Log.w(TAG, "In-place batch online translation failed", e)
                 emptyList()
@@ -523,26 +501,10 @@ class ImageRegionTranslateOverlay(
         }
     }
 
-    private fun speakCombinedTranslation() {
-        val text = getCombinedTranslatedText()
-        if (text.isEmpty()) {
-            Toast.makeText(context, context.getString(R.string.cutout_no_text), Toast.LENGTH_SHORT).show()
-            return
-        }
-        customSpeakHandler?.let { handler ->
-            handler(text)
-            return
-        }
-        SmartDotTtsWarmup.speak(context, text) {
-            Toast.makeText(context, "Text-to-Speech unavailable on this device.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     fun dismiss() {
         requestToken++
         activeJob?.cancel()
         activeJob = null
-        SmartDotTtsWarmup.stop()
 
         rootScrim?.let { view ->
             runCatching { windowManager.removeView(view) }

@@ -30,12 +30,10 @@
 
     <!-- Instant in-place Image Region Translate overlay action IDs -->
     <item name="btn_region_translate_copy" type="id" />
-    <item name="btn_region_translate_speak" type="id" />
     <item name="btn_region_translate_close" type="id" />
 
     <!-- Mini Floating Text Translation Popup Box IDs -->
     <item name="tv_mini_translate_result" type="id" />
-    <item name="btn_mini_translate_listen" type="id" />
     <item name="btn_mini_translate_copy" type="id" />
     <item name="btn_mini_translate_close" type="id" />
 </resources>

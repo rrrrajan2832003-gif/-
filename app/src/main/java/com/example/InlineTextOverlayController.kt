@@ -87,6 +87,8 @@ class InlineTextOverlayController(
     private var keyboardLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var preKeyboardWordTopMargin: Int? = null
     private var preKeyboardCutoutTopMargin: Int? = null
+    private var activeAccentColor: Int = Color.parseColor("#00E5FF")
+    private val toolbarActionButtons = mutableListOf<Pair<ImageButton, SelectionToolbarHelper.ToolbarAction>>()
 
     fun isShowing(): Boolean = overlayView != null
 
@@ -344,6 +346,7 @@ class InlineTextOverlayController(
         dismissInternal()
 
         currentMode = mode
+        activeAccentColor = accentColor
         currentTargetLanguage = initialTargetLanguage
         currentOnlineMode = initialOnlineMode
         currentAnchorRect = null
@@ -1249,15 +1252,8 @@ class InlineTextOverlayController(
         accentColor: Int,
         density: Float
     ): ImageButton {
-        val circleSizeDp = (PanelIconStyleHelper.getIconCircleSizeDp(context).toFloat() *
-            PanelIconStyleHelper.getShortcutIconPresetScale(context))
-            .coerceIn(20f, 48f)
-        val circlePx = (circleSizeDp * density).toInt()
-        val padPx = ((circleSizeDp * 0.19f) * density).toInt().coerceIn((3 * density).toInt(), (9 * density).toInt())
-        val marginPx = (3 * density).toInt()
-
         val iconStyle = PanelIconStyleHelper.getSelectedStyle(context)
-        return ImageButton(context).apply {
+        val button = ImageButton(context).apply {
             id = viewId
             tag = "toolbar_action_${action.id}"
             setImageResource(action.iconRes)
@@ -1266,13 +1262,11 @@ class InlineTextOverlayController(
             TooltipCompat.setTooltipText(this, action.label)
             isClickable = true
             isFocusable = true
-            setPadding(padPx, padPx, padPx, padPx)
-
-            layoutParams = LinearLayout.LayoutParams(circlePx, circlePx).apply {
-                setMargins(marginPx, (2 * density).toInt(), marginPx, (2 * density).toInt())
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            applyToolbarIconButtonSizing(this, density)
             PanelIconStyleHelper.styleToolbarIconButton(
                 button = this,
                 style = iconStyle,
@@ -1281,6 +1275,67 @@ class InlineTextOverlayController(
                 density = density,
                 isCopyAction = false
             )
+        }
+        toolbarActionButtons.add(button to action)
+        return button
+    }
+
+    private fun applyToolbarIconButtonSizing(button: ImageButton, density: Float) {
+        val iconSizeDp = SelectionToolbarHelper.getToolbarIconSizeDp(context).toFloat()
+        val showIconCircles = SelectionToolbarHelper.isShowToolbarIconCirclesEnabled(context)
+        val iconStyle = PanelIconStyleHelper.getSelectedStyle(context)
+        val showCircle = showIconCircles && !PanelIconStyleHelper.isBareIconStyle(iconStyle)
+        val padDp = if (showCircle) {
+            (iconSizeDp * 0.18f).coerceIn(3f, 6f)
+        } else {
+            (iconSizeDp * 0.14f).coerceIn(2.5f, 5f)
+        }
+        val buttonSizeDp = iconSizeDp + padDp * 2f
+        val buttonPx = (buttonSizeDp * density).toInt().coerceAtLeast(1)
+        val padPx = (padDp * density).toInt()
+        val marginPx = ((iconSizeDp * 0.08f).coerceIn(1.5f, 3f) * density).toInt()
+
+        button.setPadding(padPx, padPx, padPx, padPx)
+        val lp = (button.layoutParams as? LinearLayout.LayoutParams)
+            ?: LinearLayout.LayoutParams(buttonPx, buttonPx)
+        lp.width = buttonPx
+        lp.height = buttonPx
+        lp.setMargins(marginPx, (2 * density).toInt(), marginPx, (2 * density).toInt())
+        lp.gravity = Gravity.CENTER_VERTICAL
+        button.layoutParams = lp
+    }
+
+    fun refreshToolbarIconSizes() {
+        val root = overlayView ?: return
+        val density = context.resources.displayMetrics.density
+        val iconStyle = PanelIconStyleHelper.getSelectedStyle(context)
+        toolbarActionButtons.forEach { (button, action) ->
+            applyToolbarIconButtonSizing(button, density)
+            PanelIconStyleHelper.styleToolbarIconButton(
+                button = button,
+                style = iconStyle,
+                action = action,
+                accentColor = activeAccentColor,
+                density = density,
+                isCopyAction = false
+            )
+        }
+        val controls = controlsPillView
+        val wordBar = wordActionBarView
+        val anchor = currentAnchorRect
+        if (controls != null && wordBar != null) {
+            wordBar.requestLayout()
+            if (wordBar.visibility == View.VISIBLE && anchor != null) {
+                positionFloatingBar(root, controls, wordBar, anchor, preferBelow = false, density = density)
+            }
+        }
+        val cutoutBar = cutoutActionBarView
+        val cutout = currentCutoutRect
+        if (controls != null && cutoutBar != null) {
+            cutoutBar.requestLayout()
+            if (cutoutBar.visibility == View.VISIBLE && cutout != null) {
+                positionFloatingBar(root, controls, cutoutBar, cutout, preferBelow = true, density = density)
+            }
         }
     }
 
@@ -1609,6 +1664,7 @@ class InlineTextOverlayController(
         currentAnchorRect = null
         currentCutoutRect = null
         activeCopyableText = ""
+        toolbarActionButtons.clear()
     }
 
     private fun isColorLight(color: Int): Boolean {

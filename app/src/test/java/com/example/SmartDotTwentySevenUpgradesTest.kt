@@ -19,7 +19,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -106,7 +108,7 @@ class SmartDotTwentySevenUpgradesTest {
     }
 
     @Test
-    fun `Upgrade 1 - Selected text Google Translate opens pure MiniTextTranslatePopupOverlay with Listen Copy Close and zero browser`() {
+    fun `Upgrade 1 - Selected text Google Translate opens pure MiniTextTranslatePopupOverlay without Listen and with Copy outside box`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -114,7 +116,6 @@ class SmartDotTwentySevenUpgradesTest {
         val screenBmp = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
         }
-        var spokenOut: String? = null
 
         val controller = ScreenTextCopyController(
             context = appContext,
@@ -135,7 +136,6 @@ class SmartDotTwentySevenUpgradesTest {
                 )
             },
             screenBitmapCapturer = { cb -> cb(screenBmp) },
-            customSpeakHandler = { text -> spokenOut = text },
             floatingWindowManagerProvider = { fwm }
         )
 
@@ -160,16 +160,26 @@ class SmartDotTwentySevenUpgradesTest {
             assertEquals("सुप्रभात", popup.getTranslatedText())
 
             val root = popup.getOverlayRootView()!!
+            val card = popup.getCardContainerView()!!
             val tvResult = root.findViewById<TextView>(R.id.tv_mini_translate_result)
             assertEquals("सुप्रभात", tvResult.text.toString())
+            assertTrue("Translated text must be inside card", tvResult.parent === card)
 
-            root.findViewById<ImageButton>(R.id.btn_mini_translate_listen).performClick()
-            assertEquals("सुप्रभात", spokenOut)
+            // Listen button is completely removed
+            assertEquals(0, appContext.resources.getIdentifier("btn_mini_translate_listen", "id", appContext.packageName))
+            assertNull(root.findViewWithTag<View>("mini_translate_listen"))
 
-            root.findViewById<ImageButton>(R.id.btn_mini_translate_copy).performClick()
+            // Copy button is cleanly outside the popup card
+            val copyBtn = root.findViewById<ImageButton>(R.id.btn_mini_translate_copy)
+            assertNotNull(copyBtn)
+            assertNotEquals(card, copyBtn.parent)
+            assertNull("Copy button must not be inside card", card.findViewById<View>(R.id.btn_mini_translate_copy))
+            copyBtn.performClick()
             assertEquals("सुप्रभात", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
-            root.findViewById<ImageButton>(R.id.btn_mini_translate_close).performClick()
+            val closeBtn = root.findViewById<ImageButton>(R.id.btn_mini_translate_close)
+            assertTrue("Close X button stays inside card", closeBtn.parent === card)
+            closeBtn.performClick()
             assertFalse(controller.isMiniTextTranslateShowing())
 
             // Also verify Hindi -> English auto-detection in popup
@@ -192,7 +202,7 @@ class SmartDotTwentySevenUpgradesTest {
     }
 
     @Test
-    fun `Upgrade 2 - Cropped region Translate opens instant in-place overlay with Copy, Listen, and Close without WebView`() {
+    fun `Upgrade 2 - Cropped region Translate opens instant in-place overlay without Listen and with Copy outside box`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -200,7 +210,6 @@ class SmartDotTwentySevenUpgradesTest {
         val screenBmp = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
         }
-        var spokenOut: String? = null
         var onlineCallCount = 0
 
         val controller = ScreenTextCopyController(
@@ -240,7 +249,6 @@ class SmartDotTwentySevenUpgradesTest {
                 )
             },
             screenBitmapCapturer = { cb -> cb(screenBmp) },
-            customSpeakHandler = { text -> spokenOut = text },
             floatingWindowManagerProvider = { fwm }
         )
 
@@ -287,20 +295,21 @@ class SmartDotTwentySevenUpgradesTest {
             assertTrue(regionOverlay.getRenderedTranslatedBoxesCount() >= 1)
 
             val root = regionOverlay.getOverlayRootView()!!
+            val card = regionOverlay.getCardContainerView()!!
             val badge = root.findViewWithTag<TextView>("region_translate_lang_badge")
             assertNotNull(badge)
 
-            // Copy copies translated text to clipboard
+            // Listen/Speak button is completely removed
+            assertEquals(0, appContext.resources.getIdentifier("btn_region_translate_speak", "id", appContext.packageName))
+            assertNull(root.findViewWithTag<View>("region_translate_listen"))
+
+            // Copy button is outside the popup card and copies translated text to clipboard
             val copyAllBtn = root.findViewById<View>(R.id.btn_region_translate_copy)
             assertNotNull(copyAllBtn)
+            assertNotEquals(card, copyAllBtn.parent)
+            assertNull("Copy button must not be inside card", card.findViewById<View>(R.id.btn_region_translate_copy))
             copyAllBtn.performClick()
             assertEquals("घर में स्वागत है", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-
-            // Listen (TTS) speaks translated text
-            val speakBtn = root.findViewById<ImageButton>(R.id.btn_region_translate_speak)
-            assertNotNull(speakBtn)
-            speakBtn.performClick()
-            assertEquals("घर में स्वागत है", spokenOut)
 
             // Close (X) dismisses overlay cleanly
             val closeBtn = root.findViewById<ImageButton>(R.id.btn_region_translate_close)
@@ -311,6 +320,172 @@ class SmartDotTwentySevenUpgradesTest {
             fwm.closeAllWindows()
             controller.release()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Upgrade 4 - Official clients5 dict-chrome-ex endpoint and full-context paragraph unification match text translate`() {
+        val primaryUrl = ScreenTranslateHelper.buildOfficialWebTranslateUrl("hi", "How are you today?")
+        assertTrue(primaryUrl.startsWith("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=hi&q="))
+
+        val fallbackUrl = ScreenTranslateHelper.buildWebappFallbackTranslateUrl("hi", "How are you today?")
+        assertTrue(fallbackUrl.startsWith("https://translate.googleapis.com/translate_a/single?client=webapp&sl=auto&tl=hi&dt=t&q="))
+
+        // Verify all dict-chrome-ex JSON shapes parse cleanly
+        assertEquals(
+            "आज आप कैसे हैं?" to "en",
+            ScreenTranslateHelper.parseClients5TranslateJson("""[["आज आप कैसे हैं?","en"]]""")
+        )
+        assertEquals(
+            "नमस्ते। आप कैसे हैं?" to "en",
+            ScreenTranslateHelper.parseClients5TranslateJson("""[["नमस्ते। ","en"],["आप कैसे हैं?","en"]]""")
+        )
+        assertEquals(
+            "घर में स्वागत है" to "en",
+            ScreenTranslateHelper.parseClients5TranslateJson("""["घर में स्वागत है","en"]""")
+        )
+        assertEquals(
+            "शुभ संध्या" to "en",
+            ScreenTranslateHelper.parseClients5TranslateJson("""{"sentences":[{"trans":"शुभ संध्या","orig":"Good evening"}],"src":"en"}""")
+        )
+
+        // Verify wrapped multi-line OCR items inside a cropped image region unify into ONE full context sentence
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val fwm = FloatingWindowManager(appContext, wm)
+        val screenBmp = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        val sentStrings = mutableListOf<String>()
+
+        val controller = ScreenTextCopyController(
+            context = appContext,
+            serviceScope = scope,
+            clipboardManager = clipboard,
+            getAccentColor = { Color.CYAN },
+            dismissActivePopup = {},
+            setHostOverlaysVisible = {},
+            onAccessibilityRequired = {},
+            ocrHelperFactory = {
+                ScreenOcrHelper(
+                    customOcrRunner = { _ ->
+                        Pair(
+                            listOf(
+                                ScreenOcrHelper.OcrRawItem("How to build a", Rect(16, 20, 260, 44), isLine = true),
+                                ScreenOcrHelper.OcrRawItem("modern Android app.", Rect(16, 48, 280, 72), isLine = true)
+                            ),
+                            emptyList()
+                        )
+                    }
+                )
+            },
+            translateHelperFactory = {
+                ScreenTranslateHelper(
+                    translatorFactory = { _, _ ->
+                        throw AssertionError("ML Kit offline Translation.getClient must never be invoked")
+                    },
+                    onlineTranslateFn = { _, text ->
+                        sentStrings.add(text)
+                        "एक आधुनिक एंड्रॉइड ऐप कैसे बनाएं।" to "en"
+                    }
+                )
+            },
+            screenBitmapCapturer = { cb -> cb(screenBmp) },
+            floatingWindowManagerProvider = { fwm }
+        )
+
+        try {
+            controller.scanAndShowOverlay()
+            val showDeadline = System.currentTimeMillis() + 3000L
+            while (!controller.isOverlayShowing() && System.currentTimeMillis() < showDeadline) {
+                ShadowLooper.idleMainLooper(20L, TimeUnit.MILLISECONDS)
+                Thread.sleep(10)
+            }
+
+            val cutoutAction = ScreenTextCopyController::class.java.getDeclaredMethod(
+                "launchFloatingGoogleTranslateCutout",
+                RectF::class.java,
+                List::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+
+            cutoutAction.invoke(
+                controller,
+                RectF(10f, 10f, 350f, 200f),
+                emptyList<SmartDotAccessibilityService.ScreenTextNode>(),
+                400,
+                800
+            )
+
+            val regionOverlay = controller.getImageRegionTranslateOverlay()!!
+            val trDeadline = System.currentTimeMillis() + 3000L
+            while (regionOverlay.getCombinedTranslatedText().isBlank() && System.currentTimeMillis() < trDeadline) {
+                ShadowLooper.idleMainLooper(20L, TimeUnit.MILLISECONDS)
+                Thread.sleep(15)
+            }
+
+            // Must send ONE unified full sentence (space-joined, zero broken '\n' mid-sentence)
+            assertEquals(listOf("How to build a modern Android app."), sentStrings)
+            assertEquals("एक आधुनिक एंड्रॉइड ऐप कैसे बनाएं।", regionOverlay.getCombinedTranslatedText())
+        } finally {
+            fwm.closeAllWindows()
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Upgrade 5 - Copy Toolbar Icon Size preference scales all toolbar action icons 16dp to 32dp in real time`() {
+        val prefs = appContext.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals(SelectionToolbarHelper.DEFAULT_TOOLBAR_ICON_SIZE_DP, SelectionToolbarHelper.getToolbarIconSizeDp(prefs))
+
+        SelectionToolbarHelper.setToolbarIconSizeDp(prefs, 10)
+        assertEquals(16, SelectionToolbarHelper.getToolbarIconSizeDp(prefs))
+        SelectionToolbarHelper.setToolbarIconSizeDp(prefs, 48)
+        assertEquals(32, SelectionToolbarHelper.getToolbarIconSizeDp(prefs))
+
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val overlayCtrl = InlineTextOverlayController(appContext, wm)
+        try {
+            SelectionToolbarHelper.setToolbarIconSizeDp(prefs, 16)
+            overlayCtrl.showCopyOverlay(
+                nodes = emptyList(),
+                accentColor = Color.CYAN,
+                onCopyClicked = {},
+                onRescanRequested = {},
+                onDismiss = {}
+            )
+            val root = InlineTextOverlayController::class.java
+                .getDeclaredField("overlayView")
+                .apply { isAccessible = true }
+                .get(overlayCtrl) as View
+
+            val speakSmall = root.findViewById<ImageButton>(R.id.btn_inline_word_speak)
+            val copySmall = root.findViewById<ImageButton>(R.id.btn_inline_ocr_copy)
+            val translateSmall = root.findViewById<ImageButton>(R.id.btn_inline_word_google_translate)
+            val aiSmall = root.findViewById<ImageButton>(R.id.btn_inline_word_ai_mode)
+            val browserSmall = root.findViewById<ImageButton>(R.id.btn_inline_word_floating_browser)
+
+            val smallW = speakSmall.layoutParams.width
+            assertEquals(smallW, copySmall.layoutParams.width)
+            assertEquals(smallW, translateSmall.layoutParams.width)
+            assertEquals(smallW, aiSmall.layoutParams.width)
+            assertEquals(smallW, browserSmall.layoutParams.width)
+
+            // Live slider drag to 32dp updates all toolbar buttons in place
+            SelectionToolbarHelper.setToolbarIconSizeDp(prefs, 32)
+            overlayCtrl.refreshToolbarIconSizes()
+
+            val largeW = speakSmall.layoutParams.width
+            assertTrue("Expected 32dp toolbar icon container ($largeW) > 16dp container ($smallW)", largeW > smallW)
+            assertEquals(largeW, copySmall.layoutParams.width)
+            assertEquals(largeW, translateSmall.layoutParams.width)
+            assertEquals(largeW, aiSmall.layoutParams.width)
+            assertEquals(largeW, browserSmall.layoutParams.width)
+        } finally {
+            overlayCtrl.dismiss()
         }
     }
 }

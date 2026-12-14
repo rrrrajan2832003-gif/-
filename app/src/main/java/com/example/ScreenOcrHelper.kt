@@ -30,12 +30,14 @@ class ScreenOcrHelper(
     data class OcrRawItem(
         val text: String,
         val rect: Rect,
-        val isLine: Boolean
+        val isLine: Boolean,
+        val isBlock: Boolean = false
     )
 
     data class OcrScreenResult(
         val wordNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
-        val lineNodes: List<SmartDotAccessibilityService.ScreenTextNode>
+        val lineNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
+        val blockNodes: List<SmartDotAccessibilityService.ScreenTextNode> = emptyList()
     )
 
     private val latinRecognizer: TextRecognizer by lazy(latinRecognizerFactory)
@@ -146,11 +148,13 @@ class ScreenOcrHelper(
         fun extractRawItems(visionText: Text): List<OcrRawItem> {
             val items = ArrayList<OcrRawItem>()
             for (block in visionText.textBlocks) {
+                val blockLineTexts = ArrayList<String>()
                 for (line in block.lines) {
                     val lineText = line.text.trim()
                     val lineBox = line.boundingBox
                     if (lineText.isNotEmpty() && lineBox != null && lineBox.width() > 0 && lineBox.height() > 0) {
                         items.add(OcrRawItem(lineText, Rect(lineBox), isLine = true))
+                        blockLineTexts.add(lineText)
                     }
                     if (lineText.isEmpty() || lineBox == null || lineBox.width() <= 0 || lineBox.height() <= 0) {
                         continue
@@ -165,6 +169,11 @@ class ScreenOcrHelper(
                         }
                     }
                     items.addAll(coalesceLineElementsToTokens(lineText, Rect(lineBox), elementPairs))
+                }
+                val blockBox = block.boundingBox
+                val blockText = blockLineTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+                if (blockText.isNotEmpty() && blockBox != null && blockBox.width() > 0 && blockBox.height() > 0) {
+                    items.add(OcrRawItem(blockText, Rect(blockBox), isLine = false, isBlock = true))
                 }
             }
             return items
@@ -323,17 +332,89 @@ class ScreenOcrHelper(
             maxHeight: Int = Int.MAX_VALUE
         ): OcrScreenResult {
             val mergedWords = mergeItemsByScript(
-                latinList = latinItems.filter { !it.isLine },
-                devanagariList = devanagariItems.filter { !it.isLine }
+                latinList = latinItems.filter { !it.isLine && !it.isBlock },
+                devanagariList = devanagariItems.filter { !it.isLine && !it.isBlock }
             )
             val mergedLines = mergeItemsByScript(
                 latinList = latinItems.filter { it.isLine },
                 devanagariList = devanagariItems.filter { it.isLine }
             )
+            val mergedBlocks = mergeItemsByScript(
+                latinList = latinItems.filter { it.isBlock },
+                devanagariList = devanagariItems.filter { it.isBlock }
+            )
 
             val scaledWords = scaleAndSortNodes(mergedWords, scaleX, scaleY, maxWidth, maxHeight)
             val scaledLines = scaleAndSortNodes(mergedLines, scaleX, scaleY, maxWidth, maxHeight)
-            return OcrScreenResult(wordNodes = scaledWords, lineNodes = scaledLines)
+            val scaledBlocks = scaleAndSortNodes(mergedBlocks, scaleX, scaleY, maxWidth, maxHeight)
+            return OcrScreenResult(
+                wordNodes = scaledWords,
+                lineNodes = scaledLines,
+                blockNodes = scaledBlocks
+            )
+        }
+
+        /**
+         * Groups adjacent OCR lines from the same paragraph into unified full-context sentence blocks
+         * (joining wrapped lines with spaces instead of breaking mid-sentence on newlines).
+         */
+        fun groupLinesIntoParagraphBlocks(
+            lines: List<SmartDotAccessibilityService.ScreenTextNode>
+        ): List<SmartDotAccessibilityService.ScreenTextNode> {
+            val valid = lines.mapNotNull { node ->
+                val clean = node.text.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+                if (clean.isEmpty()) null else node.copy(text = clean)
+            }
+            if (valid.size <= 1) return valid
+
+            val sorted = valid.sortedWith { a, b ->
+                val rowDiff = a.boundsInScreen.top - b.boundsInScreen.top
+                if (abs(rowDiff) > ROW_SORT_TOLERANCE_PX) rowDiff else a.boundsInScreen.left - b.boundsInScreen.left
+            }
+
+            val blocks = ArrayList<SmartDotAccessibilityService.ScreenTextNode>()
+            var curTexts = ArrayList<String>().apply { add(sorted[0].text) }
+            var curRect = Rect(sorted[0].boundsInScreen)
+            var lastLineRect = sorted[0].boundsInScreen
+
+            for (i in 1 until sorted.size) {
+                val next = sorted[i]
+                val nextRect = next.boundsInScreen
+                val avgLineH = ((lastLineRect.height().coerceAtLeast(12) + nextRect.height().coerceAtLeast(12)) * 0.5f)
+                val verticalGap = nextRect.top - lastLineRect.bottom
+                val horizontalOverlap = minOf(curRect.right, nextRect.right) - maxOf(curRect.left, nextRect.left)
+                val sameColumn = horizontalOverlap > 0 || abs(nextRect.left - curRect.left) <= avgLineH * 2.5f
+                val isSameParagraph = verticalGap >= -(avgLineH * 0.45f) &&
+                    verticalGap <= maxOf(avgLineH * 0.85f, 18f) &&
+                    sameColumn
+
+                if (isSameParagraph) {
+                    curTexts.add(next.text)
+                    curRect.union(nextRect)
+                    lastLineRect = nextRect
+                } else {
+                    blocks.add(
+                        SmartDotAccessibilityService.ScreenTextNode(
+                            id = blocks.size,
+                            text = curTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim(),
+                            boundsInScreen = Rect(curRect),
+                            hasVisibleText = true
+                        )
+                    )
+                    curTexts = ArrayList<String>().apply { add(next.text) }
+                    curRect = Rect(nextRect)
+                    lastLineRect = nextRect
+                }
+            }
+            blocks.add(
+                SmartDotAccessibilityService.ScreenTextNode(
+                    id = blocks.size,
+                    text = curTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim(),
+                    boundsInScreen = Rect(curRect),
+                    hasVisibleText = true
+                )
+            )
+            return blocks
         }
 
         private fun mergeItemsByScript(

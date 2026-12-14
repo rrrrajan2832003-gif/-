@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.method.ScrollingMovementMethod
@@ -14,6 +15,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -35,18 +37,18 @@ import kotlin.math.abs
 
 /**
  * Pure compact floating WindowManager popup card for online-only Google Translate on selected text.
- * Contains ONLY the translated text and 3 small icon buttons (Listen, Copy, Close X) —
- * never opens any WebView or browser page, and never uses ML Kit offline Translation.
+ * The card itself contains ONLY the translated text and a Close (X) button, while the standalone
+ * circular Copy button floats cleanly just below the card edge.
  */
 class MiniTextTranslatePopupOverlay(
     private val context: Context,
     private val windowManager: WindowManager,
     private val clipboardManager: ClipboardManager,
-    private val translateHelperProvider: () -> ScreenTranslateHelper,
-    private val customSpeakHandler: ((String) -> Unit)? = null
+    private val translateHelperProvider: () -> ScreenTranslateHelper
 ) {
 
     private var rootScrim: FrameLayout? = null
+    private var cardContainer: LinearLayout? = null
     private var resultTextView: TextView? = null
     private var activeJob: Job? = null
     private var requestToken: Long = 0L
@@ -57,6 +59,9 @@ class MiniTextTranslatePopupOverlay(
 
     @VisibleForTesting
     internal fun getOverlayRootView(): View? = rootScrim
+
+    @VisibleForTesting
+    internal fun getCardContainerView(): View? = cardContainer
 
     @VisibleForTesting
     internal fun getTranslatedText(): String = currentTranslatedText
@@ -99,8 +104,22 @@ class MiniTextTranslatePopupOverlay(
             }
         }
 
-        val card = LinearLayout(context).apply {
+        val popupWrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val wrapperLp = FrameLayout.LayoutParams(
+            maxCardW,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        )
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
             isClickable = true
             isFocusable = true
             elevation = 14f * density
@@ -113,16 +132,14 @@ class MiniTextTranslatePopupOverlay(
             setPadding(
                 (14 * density).toInt(),
                 (12 * density).toInt(),
-                (12 * density).toInt(),
-                (10 * density).toInt()
+                (10 * density).toInt(),
+                (12 * density).toInt()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-
-        val cardLp = FrameLayout.LayoutParams(
-            maxCardW,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
-        )
 
         val tvTranslated = TextView(context).apply {
             id = R.id.tv_mini_translate_result
@@ -131,124 +148,93 @@ class MiniTextTranslatePopupOverlay(
             textSize = 14.5f
             setTextColor(Color.parseColor("#F8FAFC"))
             setLineSpacing(2f * density, 1.15f)
+            minHeight = (36 * density).toInt()
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
             maxLines = 8
             isVerticalScrollBarEnabled = true
             movementMethod = ScrollingMovementMethod()
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
             ).apply {
-                bottomMargin = (10 * density).toInt()
+                marginEnd = (8 * density).toInt()
             }
         }
         resultTextView = tvTranslated
 
-        // Compact row with strictly 3 small icon buttons: Listen, Copy, Close (X)
-        val actionsRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        fun makeActionIconButton(
-            viewId: Int,
-            tagStr: String,
-            iconRes: Int,
-            iconTint: Int,
-            bgColor: Int,
-            desc: String,
-            marginEndDp: Int,
-            onClick: () -> Unit
-        ): ImageButton {
-            val sizePx = (38 * density).toInt()
-            val padPx = (9 * density).toInt()
-            return ImageButton(context).apply {
-                id = viewId
-                tag = tagStr
-                setImageResource(iconRes)
-                setColorFilter(iconTint, PorterDuff.Mode.SRC_IN)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                contentDescription = desc
-                TooltipCompat.setTooltipText(this, desc)
-                isClickable = true
-                isFocusable = true
-                minimumWidth = (48 * density).toInt()
-                minimumHeight = (48 * density).toInt()
-                setPadding(padPx, padPx, padPx, padPx)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(bgColor)
-                }
-                layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
-                    if (marginEndDp > 0) {
-                        marginEnd = (marginEndDp * density).toInt()
-                    }
-                }
-                setOnClickListener { onClick() }
+        val closeVisualPx = (34 * density).toInt()
+        val closePadPx = (9 * density).toInt()
+        val btnClose = ImageButton(context).apply {
+            id = R.id.btn_mini_translate_close
+            tag = "mini_translate_close"
+            setImageResource(R.drawable.ic_app_close)
+            setColorFilter(Color.parseColor("#F8FAFC"), PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Close"
+            TooltipCompat.setTooltipText(this, "Close")
+            isClickable = true
+            isFocusable = true
+            setPadding(closePadPx, closePadPx, closePadPx, closePadPx)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#334155"))
+            }
+            layoutParams = LinearLayout.LayoutParams(closeVisualPx, closeVisualPx).apply {
+                gravity = Gravity.TOP or Gravity.END
+            }
+            setOnClickListener {
+                dismiss()
+                onDismiss?.invoke()
             }
         }
-
-        val btnListen = makeActionIconButton(
-            viewId = R.id.btn_mini_translate_listen,
-            tagStr = "mini_translate_listen",
-            iconRes = R.drawable.ic_toolbar_speak,
-            iconTint = Color.parseColor("#F8FAFC"),
-            bgColor = Color.parseColor("#1E293B"),
-            desc = "Listen",
-            marginEndDp = 8
-        ) {
-            val textToSpeak = currentTranslatedText.trim()
-            if (textToSpeak.isNotEmpty()) {
-                val custom = customSpeakHandler
-                if (custom != null) {
-                    custom(textToSpeak)
-                } else {
-                    SmartDotTtsWarmup.speak(context, textToSpeak) {
-                        Toast.makeText(context, "Text-to-Speech unavailable on this device.", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
-
-        val btnCopy = makeActionIconButton(
-            viewId = R.id.btn_mini_translate_copy,
-            tagStr = "mini_translate_copy",
-            iconRes = R.drawable.ic_ocr_copy,
-            iconTint = accentColor,
-            bgColor = Color.parseColor("#1E293B"),
-            desc = "Copy",
-            marginEndDp = 8
-        ) {
-            val textToCopy = currentTranslatedText.trim()
-            if (textToCopy.isNotEmpty()) {
-                copyAndSave(textToCopy, serviceScope)
-                Toast.makeText(context, context.getString(R.string.screen_copy_copied), Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        val btnClose = makeActionIconButton(
-            viewId = R.id.btn_mini_translate_close,
-            tagStr = "mini_translate_close",
-            iconRes = R.drawable.ic_app_close,
-            iconTint = Color.parseColor("#F8FAFC"),
-            bgColor = Color.parseColor("#334155"),
-            desc = "Close",
-            marginEndDp = 0
-        ) {
-            dismiss()
-            onDismiss?.invoke()
-        }
-
-        actionsRow.addView(btnListen)
-        actionsRow.addView(btnCopy)
-        actionsRow.addView(btnClose)
 
         card.addView(tvTranslated)
-        card.addView(actionsRow)
-        scrim.addView(card, cardLp)
+        card.addView(btnClose)
+        card.post {
+            val minTouchPx = (48 * density).toInt()
+            val extra = ((minTouchPx - btnClose.width).coerceAtLeast(0) / 2).coerceAtLeast((6 * density).toInt())
+            val hitRect = Rect()
+            btnClose.getHitRect(hitRect)
+            hitRect.inset(-extra, -extra)
+            card.touchDelegate = TouchDelegate(hitRect, btnClose)
+        }
+
+        val copyBtnSizePx = (48 * density).toInt()
+        val copyPadPx = (13 * density).toInt()
+        val btnCopy = ImageButton(context).apply {
+            id = R.id.btn_mini_translate_copy
+            tag = "mini_translate_copy"
+            setImageResource(R.drawable.ic_ocr_copy)
+            setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Copy"
+            TooltipCompat.setTooltipText(this, "Copy")
+            isClickable = true
+            isFocusable = true
+            elevation = 12f * density
+            setPadding(copyPadPx, copyPadPx, copyPadPx, copyPadPx)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+                setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(copyBtnSizePx, copyBtnSizePx).apply {
+                topMargin = (12 * density).toInt()
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            setOnClickListener {
+                val textToCopy = currentTranslatedText.trim()
+                if (textToCopy.isNotEmpty()) {
+                    copyAndSave(textToCopy, serviceScope)
+                    Toast.makeText(context, context.getString(R.string.screen_copy_copied), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        popupWrapper.addView(card)
+        popupWrapper.addView(btnCopy)
+        scrim.addView(popupWrapper, wrapperLp)
 
         var downRawX = 0f
         var downRawY = 0f
@@ -259,16 +245,16 @@ class MiniTextTranslatePopupOverlay(
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX
                     downRawY = ev.rawY
-                    startTx = card.translationX
-                    startTy = card.translationY
+                    startTx = popupWrapper.translationX
+                    startTy = popupWrapper.translationY
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     if (abs(dx) > 4f * density || abs(dy) > 4f * density) {
-                        card.translationX = startTx + dx
-                        card.translationY = startTy + dy
+                        popupWrapper.translationX = startTx + dx
+                        popupWrapper.translationY = startTy + dy
                     }
                     true
                 }
@@ -297,6 +283,7 @@ class MiniTextTranslatePopupOverlay(
         }
 
         rootScrim = scrim
+        cardContainer = card
         try {
             windowManager.addView(scrim, params)
             scrim.requestFocus()
@@ -346,11 +333,11 @@ class MiniTextTranslatePopupOverlay(
         requestToken++
         activeJob?.cancel()
         activeJob = null
-        SmartDotTtsWarmup.stop()
         rootScrim?.let { view ->
             runCatching { windowManager.removeView(view) }
         }
         rootScrim = null
+        cardContainer = null
         resultTextView = null
         currentTranslatedText = ""
     }

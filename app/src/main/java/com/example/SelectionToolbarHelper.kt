@@ -41,6 +41,10 @@ object SelectionToolbarHelper {
     const val PREF_SHOW_QUESTION_BOX_1 = "show_selection_question_box_1"
     const val PREF_SHOW_QUESTION_BOX_2 = "show_selection_question_box_2"
     const val PREF_SHOW_TOOLBAR_ICON_CIRCLES = "show_toolbar_icon_circles"
+    const val PREF_TOOLBAR_ICON_SIZE_DP = "toolbar_icon_size_dp"
+    const val MIN_TOOLBAR_ICON_SIZE_DP = 16
+    const val MAX_TOOLBAR_ICON_SIZE_DP = 32
+    const val DEFAULT_TOOLBAR_ICON_SIZE_DP = 24
 
     const val DEFAULT_QUICK_PROMPT_1 = "Translate to हिंदी ----"
     const val DEFAULT_QUICK_PROMPT_2 = "इसका मतलब ? ----"
@@ -117,6 +121,22 @@ object SelectionToolbarHelper {
 
     fun setShowToolbarIconCirclesEnabled(prefs: SharedPreferences, enabled: Boolean) {
         prefs.edit().putBoolean(PREF_SHOW_TOOLBAR_ICON_CIRCLES, enabled).apply()
+    }
+
+    fun getToolbarIconSizeDp(context: Context): Int =
+        getToolbarIconSizeDp(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+
+    fun getToolbarIconSizeDp(prefs: SharedPreferences): Int =
+        prefs.getInt(PREF_TOOLBAR_ICON_SIZE_DP, DEFAULT_TOOLBAR_ICON_SIZE_DP)
+            .coerceIn(MIN_TOOLBAR_ICON_SIZE_DP, MAX_TOOLBAR_ICON_SIZE_DP)
+
+    fun setToolbarIconSizeDp(prefs: SharedPreferences, sizeDp: Int) {
+        prefs.edit()
+            .putInt(
+                PREF_TOOLBAR_ICON_SIZE_DP,
+                sizeDp.coerceIn(MIN_TOOLBAR_ICON_SIZE_DP, MAX_TOOLBAR_ICON_SIZE_DP)
+            )
+            .apply()
     }
 
     fun getQuickPrompt1(context: Context): String {

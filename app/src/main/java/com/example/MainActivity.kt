@@ -510,6 +510,9 @@ fun SmartDotScreen(
     var showToolbarIconCircles by remember {
         mutableStateOf(SelectionToolbarHelper.isShowToolbarIconCirclesEnabled(prefs))
     }
+    var toolbarIconSizeDp by remember {
+        mutableStateOf(SelectionToolbarHelper.getToolbarIconSizeDp(prefs).toFloat())
+    }
     var box2Preset1 by remember { mutableStateOf(SelectionToolbarHelper.getBox2Preset1Text(prefs)) }
     var box2Preset2 by remember { mutableStateOf(SelectionToolbarHelper.getBox2Preset2Text(prefs)) }
     var box2Preset3 by remember { mutableStateOf(SelectionToolbarHelper.getBox2Preset3Text(prefs)) }
@@ -2451,6 +2454,62 @@ fun SmartDotScreen(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("switch_toolbar_icon_circles")
+                            )
+                        }
+
+                        HorizontalDivider(color = Color(0xFF1E293B), thickness = 1.dp)
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Copy Toolbar Icon Size",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF8FAFC)
+                                    )
+                                    Text(
+                                        text = "Resize action icons inside Screen Text Copy Toolbar (16dp – 32dp)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF94A3B8)
+                                    )
+                                }
+                                Text(
+                                    text = "${toolbarIconSizeDp.roundToInt()}dp",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = parsedAccentColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Slider(
+                                value = toolbarIconSizeDp,
+                                onValueChange = { raw ->
+                                    val snapped = raw.roundToInt().coerceIn(
+                                        SelectionToolbarHelper.MIN_TOOLBAR_ICON_SIZE_DP,
+                                        SelectionToolbarHelper.MAX_TOOLBAR_ICON_SIZE_DP
+                                    )
+                                    toolbarIconSizeDp = snapped.toFloat()
+                                    SelectionToolbarHelper.setToolbarIconSizeDp(prefs, snapped)
+                                    updateServiceStyle()
+                                },
+                                valueRange = SelectionToolbarHelper.MIN_TOOLBAR_ICON_SIZE_DP.toFloat()..SelectionToolbarHelper.MAX_TOOLBAR_ICON_SIZE_DP.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = parsedAccentColor,
+                                    activeTrackColor = parsedAccentColor
+                                ),
+                                modifier = Modifier.testTag("slider_toolbar_icon_size")
                             )
                         }
                     }
