@@ -116,8 +116,8 @@ class InlineTextOverlayController(
         onCutoutFloatingBrowserClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int, question: String) -> Unit)? = null,
         onCutoutChatGptClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int, question: String) -> Unit)? = null,
         onCutoutShareClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int) -> Unit)? = null,
-        onWordLensClicked: (() -> Unit)? = null,
-        onCutoutLensClicked: ((cutoutRect: RectF, viewW: Int, viewH: Int) -> Unit)? = null,
+        onWordGoogleTranslateClicked: ((text: String) -> Unit)? = null,
+        onCutoutGoogleTranslateClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int) -> Unit)? = null,
         onWordBrowserAiClicked: ((query: String, question: String) -> Unit)? = null,
         onCutoutBrowserAiClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int, question: String) -> Unit)? = null,
         onCopyFullImageToClipboardClicked: (() -> Unit)? = null,
@@ -152,8 +152,8 @@ class InlineTextOverlayController(
             onCutoutFloatingBrowserClicked = onCutoutFloatingBrowserClicked,
             onCutoutChatGptClicked = onCutoutChatGptClicked,
             onCutoutShareClicked = onCutoutShareClicked,
-            onWordLensClicked = onWordLensClicked,
-            onCutoutLensClicked = onCutoutLensClicked,
+            onWordGoogleTranslateClicked = onWordGoogleTranslateClicked,
+            onCutoutGoogleTranslateClicked = onCutoutGoogleTranslateClicked,
             onWordBrowserAiClicked = onWordBrowserAiClicked,
             onCutoutBrowserAiClicked = onCutoutBrowserAiClicked,
             onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked,
@@ -334,8 +334,8 @@ class InlineTextOverlayController(
         onCutoutFloatingBrowserClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null,
         onCutoutChatGptClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null,
         onCutoutShareClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int) -> Unit)? = null,
-        onWordLensClicked: (() -> Unit)? = null,
-        onCutoutLensClicked: ((RectF, Int, Int) -> Unit)? = null,
+        onWordGoogleTranslateClicked: ((String) -> Unit)? = null,
+        onCutoutGoogleTranslateClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int) -> Unit)? = null,
         onWordBrowserAiClicked: ((String, String) -> Unit)? = null,
         onCutoutBrowserAiClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null,
         onCopyFullImageToClipboardClicked: (() -> Unit)? = null,
@@ -609,7 +609,7 @@ class InlineTextOverlayController(
                     onChatGptTextClicked = onChatGptTextClicked,
                     onShareTextClicked = onShareTextClicked,
                     onFullScreenTranslateClicked = onFullScreenTranslateClicked,
-                    onWordLensClicked = onWordLensClicked,
+                    onWordGoogleTranslateClicked = onWordGoogleTranslateClicked,
                     onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked
                 )
             }
@@ -715,7 +715,7 @@ class InlineTextOverlayController(
                     onCutoutChatGptClicked = onCutoutChatGptClicked,
                     onCutoutShareClicked = onCutoutShareClicked,
                     onFullScreenTranslateClicked = onFullScreenTranslateClicked,
-                    onCutoutLensClicked = onCutoutLensClicked,
+                    onCutoutGoogleTranslateClicked = onCutoutGoogleTranslateClicked,
                     onCutoutCopyImageToClipboardClicked = onCutoutCopyImageToClipboardClicked,
                     onDismiss = onDismiss
                 )
@@ -1009,7 +1009,7 @@ class InlineTextOverlayController(
         onChatGptTextClicked: ((String, String) -> Unit)?,
         onShareTextClicked: ((String) -> Unit)?,
         onFullScreenTranslateClicked: (() -> Unit)?,
-        onWordLensClicked: (() -> Unit)?,
+        onWordGoogleTranslateClicked: ((String) -> Unit)?,
         onCopyFullImageToClipboardClicked: (() -> Unit)?
     ) {
         val chosen = activeCopyableText.trim()
@@ -1107,19 +1107,11 @@ class InlineTextOverlayController(
                 dismissInternal()
                 onFullScreenTranslateClicked?.invoke()
             }
-            SelectionToolbarHelper.ToolbarAction.GOOGLE_LENS -> {
+            SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE -> {
                 val dismissCb = activeDismissCallback
                 dismissInternal()
-                if (onWordLensClicked != null) {
-                    onWordLensClicked.invoke()
-                } else {
-                    dismissCb?.invoke()
-                    mainHandler.postDelayed({
-                        if (!SelectionToolbarHelper.launchNativeGoogleLens(context)) {
-                            Toast.makeText(context, "Google Lens unavailable.", Toast.LENGTH_SHORT).show()
-                        }
-                    }, 180L)
-                }
+                onWordGoogleTranslateClicked?.invoke(chosen)
+                dismissCb?.invoke()
             }
             SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> {
                 if (onCopyFullImageToClipboardClicked != null) {
@@ -1156,7 +1148,7 @@ class InlineTextOverlayController(
         onCutoutChatGptClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)?,
         onCutoutShareClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int) -> Unit)?,
         onFullScreenTranslateClicked: (() -> Unit)?,
-        onCutoutLensClicked: ((RectF, Int, Int) -> Unit)?,
+        onCutoutGoogleTranslateClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int) -> Unit)?,
         onCutoutCopyImageToClipboardClicked: ((RectF, Int, Int) -> Unit)?,
         onDismiss: () -> Unit
     ) {
@@ -1235,13 +1227,10 @@ class InlineTextOverlayController(
                 dismissInternal()
                 onFullScreenTranslateClicked?.invoke()
             }
-            SelectionToolbarHelper.ToolbarAction.GOOGLE_LENS -> {
+            SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE -> {
                 dismissInternal()
-                if (onCutoutLensClicked != null) {
-                    onCutoutLensClicked.invoke(box, viewW, viewH)
-                } else {
-                    onDismiss()
-                }
+                onCutoutGoogleTranslateClicked?.invoke(box, overlapping, viewW, viewH)
+                onDismiss()
             }
             SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> {
                 if (onCutoutCopyImageToClipboardClicked != null) {
@@ -1311,7 +1300,7 @@ class InlineTextOverlayController(
             SelectionToolbarHelper.ToolbarAction.CHATGPT -> R.id.btn_inline_word_chatgpt
             SelectionToolbarHelper.ToolbarAction.SHARE -> R.id.btn_inline_word_share
             SelectionToolbarHelper.ToolbarAction.FULL_SCREEN_TRANSLATE -> R.id.btn_inline_word_full_translate
-            SelectionToolbarHelper.ToolbarAction.GOOGLE_LENS -> R.id.btn_inline_word_lens
+            SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE -> R.id.btn_inline_word_google_translate
             SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> R.id.btn_inline_word_copy_image
         }
     }
@@ -1328,7 +1317,7 @@ class InlineTextOverlayController(
             SelectionToolbarHelper.ToolbarAction.CHATGPT -> R.id.btn_cutout_chatgpt
             SelectionToolbarHelper.ToolbarAction.SHARE -> R.id.btn_cutout_share
             SelectionToolbarHelper.ToolbarAction.FULL_SCREEN_TRANSLATE -> R.id.btn_cutout_full_translate
-            SelectionToolbarHelper.ToolbarAction.GOOGLE_LENS -> R.id.btn_cutout_lens
+            SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE -> R.id.btn_cutout_google_translate
             SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> R.id.btn_cutout_copy_image
         }
     }

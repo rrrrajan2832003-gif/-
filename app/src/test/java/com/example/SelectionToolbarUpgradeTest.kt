@@ -281,7 +281,7 @@ class SelectionToolbarUpgradeTest {
             ToolbarAction.TRANSLATE,
             ToolbarAction.GOOGLE_AI_MODE,
             ToolbarAction.SEARCH,
-            ToolbarAction.GOOGLE_LENS,
+            ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
             ToolbarAction.SAVE_IMAGE,
             ToolbarAction.COPY_IMAGE,
             ToolbarAction.COPY,
@@ -447,7 +447,7 @@ class SelectionToolbarUpgradeTest {
 
         val prefs = composeRule.activity.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val afterDragDown = SelectionToolbarHelper.getToolbarOrder(prefs)
-        assertTrue(afterDragDown.indexOf(ToolbarAction.SHARE) > afterDragDown.indexOf(ToolbarAction.GOOGLE_LENS))
+        assertTrue(afterDragDown.indexOf(ToolbarAction.SHARE) > afterDragDown.indexOf(ToolbarAction.FLOATING_GOOGLE_TRANSLATE))
 
         // Reset restores exact DEFAULT_ORDER
         composeRule.onNodeWithTag("btn_reset_toolbar_order")

@@ -11,7 +11,7 @@
     <item name="btn_inline_word_chatgpt" type="id" />
     <item name="btn_inline_word_share" type="id" />
     <item name="btn_inline_word_full_translate" type="id" />
-    <item name="btn_inline_word_lens" type="id" />
+    <item name="btn_inline_word_google_translate" type="id" />
     <item name="btn_inline_word_copy_image" type="id" />
 
     <!-- Cutout box toolbar action button IDs -->
@@ -25,6 +25,17 @@
     <item name="btn_cutout_chatgpt" type="id" />
     <item name="btn_cutout_share" type="id" />
     <item name="btn_cutout_full_translate" type="id" />
-    <item name="btn_cutout_lens" type="id" />
+    <item name="btn_cutout_google_translate" type="id" />
     <item name="btn_cutout_copy_image" type="id" />
+
+    <!-- Instant in-place Image Region Translate overlay action IDs -->
+    <item name="btn_region_translate_copy" type="id" />
+    <item name="btn_region_translate_speak" type="id" />
+    <item name="btn_region_translate_close" type="id" />
+
+    <!-- Mini Floating Text Translation Popup Box IDs -->
+    <item name="tv_mini_translate_result" type="id" />
+    <item name="btn_mini_translate_listen" type="id" />
+    <item name="btn_mini_translate_copy" type="id" />
+    <item name="btn_mini_translate_close" type="id" />
 </resources>

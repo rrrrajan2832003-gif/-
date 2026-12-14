@@ -105,11 +105,19 @@ object PanelIconStyleHelper {
         return presetToScale(prefs.getString(PREF_SHORTCUT_ICON_SIZE_PRESET, "Extra Large") ?: "Extra Large")
     }
 
+    fun presetToIconDp(preset: String): Float = when (preset) {
+        "Small" -> 20f
+        "Medium" -> 24f
+        "Large" -> 29f
+        "Extra Large" -> 36f
+        else -> 24f
+    }
+
     fun presetToScale(preset: String): Float = when (preset) {
-        "Small" -> 0.74f
-        "Medium" -> 0.90f
-        "Large" -> 1.06f
-        "Extra Large" -> 1.22f
+        "Small" -> 20f / 24f
+        "Medium" -> 1.0f
+        "Large" -> 29f / 24f
+        "Extra Large" -> 36f / 24f
         else -> 1.0f
     }
 
@@ -1069,10 +1077,10 @@ object PanelIconStyleHelper {
         }
         val isSquareOutline = isRoundedSquareOutlineStyle(style)
         val btnSizeDp = (getIconCircleSizeDp(context).toFloat() * getShortcutIconPresetScale(context))
-            .coerceIn(26f, 34f)
+            .coerceIn(26f, 30f)
         val btnSizePx = (btnSizeDp * density).toInt()
-        val btnPadPx = ((btnSizeDp * 0.20f) * density).toInt().coerceIn((5 * density).toInt(), (8 * density).toInt())
-        val btnMarginPx = (2 * density).toInt()
+        val btnPadPx = ((btnSizeDp * 0.14f) * density).toInt().coerceIn((3 * density).toInt(), (4.5f * density).toInt())
+        val btnMarginPx = (1 * density).toInt()
         utilityButtons.forEach { btn ->
             btn.scaleType = ImageView.ScaleType.FIT_CENTER
             btn.setPadding(btnPadPx, btnPadPx, btnPadPx, btnPadPx)

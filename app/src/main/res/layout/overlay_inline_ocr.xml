@@ -195,51 +195,60 @@
 
             <ImageButton
                 android:id="@+id/btn_word_browser_preset_3"
-                android:layout_width="34dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/quick_preset_3_desc"
-                android:padding="6dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_preset_question" />
 
             <ImageButton
                 android:id="@+id/btn_word_browser_preset_1"
-                android:layout_width="34dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/quick_preset_1_desc"
-                android:padding="6dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_tab_translate" />
 
             <ImageButton
                 android:id="@+id/btn_word_browser_preset_2"
-                android:layout_width="34dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/quick_preset_2_desc"
-                android:padding="6dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_preset_meaning" />
 
             <ImageButton
                 android:id="@+id/btn_word_browser_ai_send"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Ask directly in Floating Google AI"
-                android:padding="8dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@android:drawable/ic_menu_send" />
 
             <ImageButton
                 android:id="@+id/btn_word_browser_ai_clear"
-                android:layout_width="30dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Close overlay"
-                android:padding="8dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_app_close" />
         </LinearLayout>
@@ -350,51 +359,60 @@
 
             <ImageButton
                 android:id="@+id/btn_cutout_browser_preset_3"
-                android:layout_width="34dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/quick_preset_3_desc"
-                android:padding="6dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_preset_question" />
 
             <ImageButton
                 android:id="@+id/btn_cutout_browser_preset_1"
-                android:layout_width="34dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/quick_preset_1_desc"
-                android:padding="6dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_tab_translate" />
 
             <ImageButton
                 android:id="@+id/btn_cutout_browser_preset_2"
-                android:layout_width="34dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/quick_preset_2_desc"
-                android:padding="6dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_preset_meaning" />
 
             <ImageButton
                 android:id="@+id/btn_cutout_browser_ai_send"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Ask directly in Floating Google AI"
-                android:padding="8dp"
+                android:padding="4dp"
                 android:scaleType="centerInside"
                 android:src="@android:drawable/ic_menu_send" />
 
             <ImageButton
                 android:id="@+id/btn_cutout_browser_ai_clear"
-                android:layout_width="30dp"
-                android:layout_height="36dp"
+                android:layout_width="28dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="1dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Close overlay"
-                android:padding="8dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_app_close" />
         </LinearLayout>

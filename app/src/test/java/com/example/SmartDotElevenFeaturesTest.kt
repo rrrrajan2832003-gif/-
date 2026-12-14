@@ -581,7 +581,7 @@ class SmartDotElevenFeaturesTest {
     @Test
     fun `Feature 9 - Google Lens shortcut exists in catalog and toolbar and creates image SEND intent`() {
         assertTrue(ACTION_LIST.any { it.id == "google_lens" })
-        assertTrue(SelectionToolbarHelper.DEFAULT_ORDER.contains(SelectionToolbarHelper.ToolbarAction.GOOGLE_LENS))
+        assertTrue(SelectionToolbarHelper.DEFAULT_ORDER.contains(SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE))
 
         registerResolveActivity(
             action = Intent.ACTION_SEND,

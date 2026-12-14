@@ -409,7 +409,8 @@ object FloatingMiniApps {
         val skipInitialReload: Boolean,
         val configureForMetaAi: Boolean,
         val initialHtml: String? = null,
-        val initialHtmlBaseUrl: String? = null
+        val initialHtmlBaseUrl: String? = null,
+        val autoSelectLensTranslate: Boolean = false
     )
 
     private val browserNavigators = WeakHashMap<View, (BrowserNavigationRequest) -> Unit>()
@@ -1493,7 +1494,8 @@ object FloatingMiniApps {
         configureForMetaAi: Boolean = false,
         stackNewInstance: Boolean = false,
         initialHtml: String? = null,
-        initialHtmlBaseUrl: String? = null
+        initialHtmlBaseUrl: String? = null,
+        autoSelectLensTranslate: Boolean = false
     ): FloatingWindowManager.ManagedWindow? {
         if (preloadImageUri != null) {
             pendingBrowserUploadImageUri = preloadImageUri
@@ -1528,6 +1530,7 @@ object FloatingMiniApps {
             var isProxyModeEnabled = prefs.getBoolean(PREF_BROWSER_PROXY, false)
             var isIncognitoMode = isBrowserIncognitoEnabled(context)
             var allowProgressBar = !skipInitialReload
+            var shouldAutoSelectLensTranslate = autoSelectLensTranslate
 
             val progressBar = android.widget.ProgressBar(
                 context,
@@ -1738,6 +1741,7 @@ object FloatingMiniApps {
             lateinit var refreshMenuItems: () -> Unit
 
             fun loadUrlInActiveTab(rawUrl: String, showProgress: Boolean = true) {
+                shouldAutoSelectLensTranslate = false
                 val normalized = normalizeBrowserInput(rawUrl)
                 val isMetaDest = normalized.contains("meta.ai", ignoreCase = true) ||
                     normalized.contains("meta.com", ignoreCase = true)
@@ -1763,8 +1767,10 @@ object FloatingMiniApps {
                 baseUrl: String,
                 html: String,
                 displayUrl: String = baseUrl,
-                showProgress: Boolean = true
+                showProgress: Boolean = true,
+                autoSelectTranslate: Boolean = false
             ) {
+                shouldAutoSelectLensTranslate = autoSelectTranslate
                 val activeTab = tabs.getOrNull(activeTabIdx) ?: return
                 allowProgressBar = showProgress
                 if (showProgress) {
@@ -1777,6 +1783,20 @@ object FloatingMiniApps {
                 activeTab.webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
                 addBrowserHistory(context, activeTab.title, displayUrl)
                 refreshMenuItems()
+            }
+
+            fun handleLensTranslateAutoSelect(webView: WebView, finishedUrl: String?) {
+                if (!shouldAutoSelectLensTranslate) return
+                val cleanUrl = finishedUrl?.trim().orEmpty()
+                if (cleanUrl.isEmpty() || cleanUrl == "about:blank" || cleanUrl == "https://lens.google.com/") {
+                    return
+                }
+                if (cleanUrl.contains("lens.google.com", ignoreCase = true) ||
+                    cleanUrl.contains("google.com/search", ignoreCase = true)
+                ) {
+                    shouldAutoSelectLensTranslate = false
+                    webView.evaluateJavascript(LENS_AUTO_TRANSLATE_TAB_JS, null)
+                }
             }
 
             fun renderBookmarksSheet() {
@@ -2317,6 +2337,9 @@ object FloatingMiniApps {
                     },
                     onProgressChanged = { pct ->
                         if (activeTabIdx == 0) updateLoadingProgress(pct)
+                    },
+                    onPageFinishedExtra = { wv, finishedUrl ->
+                        handleLensTranslateAutoSelect(wv, finishedUrl)
                     }
                 )
             } else {
@@ -2342,6 +2365,9 @@ object FloatingMiniApps {
                     },
                     onProgressChanged = { pct ->
                         if (activeTabIdx == 0) updateLoadingProgress(pct)
+                    },
+                    onPageFinishedExtra = { wv, finishedUrl ->
+                        handleLensTranslateAutoSelect(wv, finishedUrl)
                     }
                 )
             }
@@ -2531,7 +2557,8 @@ object FloatingMiniApps {
                         baseUrl = navReq.initialHtmlBaseUrl ?: "https://lens.google.com/",
                         html = navReq.initialHtml,
                         displayUrl = normalized,
-                        showProgress = true
+                        showProgress = true,
+                        autoSelectTranslate = navReq.autoSelectLensTranslate
                     )
                 } else {
                     loadUrlInActiveTab(normalized, showProgress = !navReq.skipInitialReload)
@@ -2594,7 +2621,8 @@ object FloatingMiniApps {
                     skipInitialReload = skipInitialReload,
                     configureForMetaAi = configureForMetaAi,
                     initialHtml = initialHtml,
-                    initialHtmlBaseUrl = initialHtmlBaseUrl
+                    initialHtmlBaseUrl = initialHtmlBaseUrl,
+                    autoSelectLensTranslate = autoSelectLensTranslate
                 )
             )
         }
@@ -3083,8 +3111,52 @@ object FloatingMiniApps {
         )
     }
 
-    internal fun buildLensMultipartUploadHtml(jpegBase64: String): String {
+    internal val LENS_AUTO_TRANSLATE_TAB_JS = """
+        (function() {
+            if (window.__smartDotLensTranslateDone) return;
+            function findAndClickTranslateTab() {
+                if (window.__smartDotLensTranslateDone) return true;
+                var candidates = document.querySelectorAll('[role="tab"], button, a, div[role="button"], span[role="button"]');
+                for (var i = 0; i < candidates.length; i++) {
+                    var el = candidates[i];
+                    var label = ((el.textContent || '') + ' ' + (el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title')) || '')).trim();
+                    var textOnly = (el.textContent || '').trim();
+                    if (/^translate$/i.test(textOnly) || /^translate(\s+text)?$/i.test(label)) {
+                        var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                        if (!rect || (rect.width > 0 && rect.height > 0)) {
+                            window.__smartDotLensTranslateDone = true;
+                            try { el.click(); } catch (e) {}
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            if (findAndClickTranslateTab()) return;
+            if (!window.__smartDotLensTranslateObserver && document.documentElement) {
+                var obs = new MutationObserver(function() {
+                    if (findAndClickTranslateTab()) {
+                        try { obs.disconnect(); } catch (e) {}
+                    }
+                });
+                window.__smartDotLensTranslateObserver = obs;
+                obs.observe(document.documentElement, { childList: true, subtree: true });
+                setTimeout(function() {
+                    try { obs.disconnect(); } catch (e) {}
+                }, 15000);
+            }
+            setTimeout(findAndClickTranslateTab, 350);
+            setTimeout(findAndClickTranslateTab, 1000);
+            setTimeout(findAndClickTranslateTab, 2200);
+        })();
+    """.trimIndent()
+
+    internal fun buildLensMultipartUploadHtml(
+        jpegBase64: String,
+        statusText: String = "Searching visually with Google Lens..."
+    ): String {
         val safeB64 = JSONObject.quote(jpegBase64)
+        val safeStatus = android.text.TextUtils.htmlEncode(statusText)
         return """
             <!DOCTYPE html>
             <html>
@@ -3101,7 +3173,7 @@ object FloatingMiniApps {
             <body>
                 <div class="card">
                     <div class="spinner"></div>
-                    <div>Searching visually with Google Lens...</div>
+                    <div>$safeStatus</div>
                 </div>
                 <form id="smartdot_lens_form" action="https://lens.google.com/v3/upload" method="POST" enctype="multipart/form-data" style="display:none;">
                     <input id="smartdot_lens_file" type="file" name="encoded_image" accept="image/jpeg" />
@@ -3131,6 +3203,61 @@ object FloatingMiniApps {
             </body>
             </html>
         """.trimIndent()
+    }
+
+    fun openGoogleTranslateTextInBrowser(
+        context: Context,
+        manager: FloatingWindowManager,
+        accentColor: Int,
+        selectedText: String,
+        targetLangCode: String = "hi",
+        stackNewInstance: Boolean = true
+    ): FloatingWindowManager.ManagedWindow? {
+        val url = SelectionToolbarHelper.buildGoogleTranslateTextUrl(selectedText, targetLangCode)
+        return openFloatingBrowser(
+            context = context,
+            manager = manager,
+            accentColor = accentColor,
+            initialUrl = url,
+            navigateIfOpen = !stackNewInstance,
+            preloadImageUri = null,
+            preloadImageBase64 = null,
+            preloadPromptText = null,
+            stackNewInstance = stackNewInstance
+        )
+    }
+
+    fun openGoogleTranslateImageInBrowser(
+        context: Context,
+        manager: FloatingWindowManager,
+        accentColor: Int,
+        cutoutBitmap: Bitmap,
+        stackNewInstance: Boolean = true
+    ): FloatingWindowManager.ManagedWindow? {
+        val uniqueCutoutName = "translate_cutout_${System.currentTimeMillis()}.png"
+        SelectionToolbarHelper.writeCutoutToCacheUri(context, cutoutBitmap, fileName = uniqueCutoutName)
+        val jpegBase64 = encodeBitmapToJpegBase64(cutoutBitmap, quality = 85)
+        val lensHtml = buildLensMultipartUploadHtml(
+            jpegBase64 = jpegBase64,
+            statusText = "Translating image with Google Translate..."
+        )
+        pendingBrowserUploadImageUri = null
+        pendingBrowserUploadImageBase64 = null
+        pendingBrowserUploadPromptText = null
+        return openFloatingBrowser(
+            context = context,
+            manager = manager,
+            accentColor = accentColor,
+            initialUrl = SelectionToolbarHelper.buildBrowserImageSearchUrl(),
+            navigateIfOpen = !stackNewInstance,
+            preloadImageUri = null,
+            preloadImageBase64 = null,
+            preloadPromptText = null,
+            stackNewInstance = stackNewInstance,
+            initialHtml = lensHtml,
+            initialHtmlBaseUrl = "https://lens.google.com/",
+            autoSelectLensTranslate = true
+        )
     }
 
     fun openGoogleImageSearchInBrowser(
@@ -3735,7 +3862,8 @@ object FloatingMiniApps {
         isAdBlockEnabled: () -> Boolean = { true },
         onTitleChanged: (String) -> Unit,
         onUrlFinished: (String) -> Unit = {},
-        onProgressChanged: (Int) -> Unit = {}
+        onProgressChanged: (Int) -> Unit = {},
+        onPageFinishedExtra: ((WebView, String?) -> Unit)? = null
     ): WebView {
         return configureBrowserWebViewInstance(
             context = context,
@@ -3747,7 +3875,8 @@ object FloatingMiniApps {
             isAdBlockEnabled = isAdBlockEnabled,
             onTitleChanged = onTitleChanged,
             onUrlFinished = onUrlFinished,
-            onProgressChanged = onProgressChanged
+            onProgressChanged = onProgressChanged,
+            onPageFinishedExtra = onPageFinishedExtra
         )
     }
 
@@ -3762,7 +3891,8 @@ object FloatingMiniApps {
         isAdBlockEnabled: () -> Boolean = { true },
         onTitleChanged: (String) -> Unit,
         onUrlFinished: (String) -> Unit = {},
-        onProgressChanged: (Int) -> Unit = {}
+        onProgressChanged: (Int) -> Unit = {},
+        onPageFinishedExtra: ((WebView, String?) -> Unit)? = null
     ): WebView {
         return webView.apply {
             setBackgroundColor(Color.WHITE)
@@ -3849,6 +3979,9 @@ object FloatingMiniApps {
                     view?.evaluateJavascript(CLIPBOARD_PASTE_LISTENER_JS, null)
                     if (isAdBlockEnabled() && view != null && url?.contains("youtube.com", ignoreCase = true) == true) {
                         view.evaluateJavascript(YOUTUBE_AD_SKIP_JS, null)
+                    }
+                    if (view != null) {
+                        onPageFinishedExtra?.invoke(view, url)
                     }
                     val b64 = pendingBrowserUploadImageBase64
                     val prompt = pendingBrowserUploadPromptText.orEmpty()

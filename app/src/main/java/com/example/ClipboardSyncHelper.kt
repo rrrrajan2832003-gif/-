@@ -23,6 +23,7 @@ object ClipboardSyncHelper {
     @Volatile
     private var lastCapturedText: String? = null
 
+    @Synchronized
     fun captureIfNew(
         context: Context,
         clipboardManager: ClipboardManager?,
@@ -49,12 +50,13 @@ object ClipboardSyncHelper {
         val clip = runCatching { clipboardManager.primaryClip }.getOrNull() ?: return false
         if (clip.itemCount <= 0) return false
 
-        val text = clip.getItemAt(0)?.text?.toString() ?: ""
+        val rawText = clip.getItemAt(0)?.text?.toString() ?: ""
         if (clipTimestamp > 0L) {
             lastObservedTimestampMs = clipTimestamp
         }
 
-        if (text.isBlank() || text.length >= 500) return false
+        if (rawText.isBlank()) return false
+        val text = if (rawText.length > 20000) rawText.take(20000) else rawText
         if (shouldSkipEcho?.invoke(text) == true) return false
         if (text == lastCapturedText) return false
 
@@ -72,6 +74,14 @@ object ClipboardSyncHelper {
         return true
     }
 
+    @Synchronized
+    internal fun markCaptured(text: String) {
+        if (text.isNotBlank()) {
+            lastCapturedText = if (text.length > 20000) text.take(20000) else text
+        }
+    }
+
+    @Synchronized
     internal fun resetForTest() {
         lastObservedTimestampMs = -1L
         lastCapturedText = null

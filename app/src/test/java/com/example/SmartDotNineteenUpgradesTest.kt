@@ -143,8 +143,8 @@ class SmartDotNineteenUpgradesTest {
         val prefs = composeRule.activity.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val reordered = SelectionToolbarHelper.getToolbarOrder(prefs)
         assertTrue(
-            "Dragging share handle down must move SHARE below GOOGLE_LENS (order=$reordered)",
-            reordered.indexOf(ToolbarAction.SHARE) > reordered.indexOf(ToolbarAction.GOOGLE_LENS)
+            "Dragging share handle down must move SHARE below FLOATING_GOOGLE_TRANSLATE (order=$reordered)",
+            reordered.indexOf(ToolbarAction.SHARE) > reordered.indexOf(ToolbarAction.FLOATING_GOOGLE_TRANSLATE)
         )
 
         // Reset button restores default order
@@ -236,15 +236,15 @@ class SmartDotNineteenUpgradesTest {
         }
 
         // 10 visible -> 5 + 5
-        verifySplit(setOf(ToolbarAction.GOOGLE_LENS, ToolbarAction.COPY_IMAGE), 5, 5)
+        verifySplit(setOf(ToolbarAction.FLOATING_GOOGLE_TRANSLATE, ToolbarAction.COPY_IMAGE), 5, 5)
         // 9 visible -> 5 + 4
-        verifySplit(setOf(ToolbarAction.GOOGLE_LENS, ToolbarAction.COPY_IMAGE, ToolbarAction.SAVE_IMAGE), 5, 4)
+        verifySplit(setOf(ToolbarAction.FLOATING_GOOGLE_TRANSLATE, ToolbarAction.COPY_IMAGE, ToolbarAction.SAVE_IMAGE), 5, 4)
         // 8 visible -> 4 + 4
-        verifySplit(setOf(ToolbarAction.GOOGLE_LENS, ToolbarAction.COPY_IMAGE, ToolbarAction.SAVE_IMAGE, ToolbarAction.SHARE), 4, 4)
+        verifySplit(setOf(ToolbarAction.FLOATING_GOOGLE_TRANSLATE, ToolbarAction.COPY_IMAGE, ToolbarAction.SAVE_IMAGE, ToolbarAction.SHARE), 4, 4)
         // 6 visible -> 3 + 3
         verifySplit(
             setOf(
-                ToolbarAction.GOOGLE_LENS,
+                ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
                 ToolbarAction.COPY_IMAGE,
                 ToolbarAction.SAVE_IMAGE,
                 ToolbarAction.SHARE,

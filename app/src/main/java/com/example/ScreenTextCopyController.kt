@@ -157,6 +157,8 @@ class ScreenTextCopyController(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var overlayController: InlineTextOverlayController? = null
+    private var imageRegionTranslateOverlay: ImageRegionTranslateOverlay? = null
+    private var miniTextTranslatePopupOverlay: MiniTextTranslatePopupOverlay? = null
     private var ocrHelper: ScreenOcrHelper? = null
     private var translateHelper: ScreenTranslateHelper? = null
 
@@ -173,6 +175,18 @@ class ScreenTextCopyController(
     private var lastSavedTimestampMs: Long = 0L
 
     fun isOverlayShowing(): Boolean = overlayController?.isShowing() == true
+
+    @androidx.annotation.VisibleForTesting
+    internal fun isImageRegionTranslateShowing(): Boolean = imageRegionTranslateOverlay?.isShowing() == true
+
+    @androidx.annotation.VisibleForTesting
+    internal fun getImageRegionTranslateOverlay(): ImageRegionTranslateOverlay? = imageRegionTranslateOverlay
+
+    @androidx.annotation.VisibleForTesting
+    internal fun isMiniTextTranslateShowing(): Boolean = miniTextTranslatePopupOverlay?.isShowing() == true
+
+    @androidx.annotation.VisibleForTesting
+    internal fun getMiniTextTranslateOverlay(): MiniTextTranslatePopupOverlay? = miniTextTranslatePopupOverlay
 
     fun isScanComplete(): Boolean = scanCompleted
 
@@ -460,11 +474,11 @@ class ScreenTextCopyController(
             onCutoutShareClicked = { boxRect, overlappingNodes, viewW, viewH ->
                 shareCutout(boxRect, overlappingNodes, viewW, viewH)
             },
-            onWordLensClicked = {
-                launchLensOnFullScreen()
+            onWordGoogleTranslateClicked = { selectedText ->
+                launchFloatingGoogleTranslateText(selectedText)
             },
-            onCutoutLensClicked = { boxRect, viewW, viewH ->
-                launchLensOnCutout(boxRect, viewW, viewH)
+            onCutoutGoogleTranslateClicked = { boxRect, overlappingNodes, viewW, viewH ->
+                launchFloatingGoogleTranslateCutout(boxRect, overlappingNodes, viewW, viewH)
             },
             onWordBrowserAiClicked = { query, question ->
                 openAiInFloatingBrowser("google_ai_mode", query, question, cutoutBitmap = null)
@@ -741,70 +755,126 @@ class ScreenTextCopyController(
         }
     }
 
-    private fun launchLensOnFullScreen() {
-        val copiedBmp = retainedScreenBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
-            runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+    private fun launchFloatingGoogleTranslateText(selectedText: String) {
+        val cleanText = selectedText.trim()
+        val accent = runCatching { getAccentColor() }.getOrDefault(Color.parseColor("#00E5FF"))
+        if (cleanText.isNotEmpty()) {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+            val popup = miniTextTranslatePopupOverlay ?: MiniTextTranslatePopupOverlay(
+                context = context,
+                windowManager = wm,
+                clipboardManager = clipboardManager,
+                translateHelperProvider = { getOrCreateTranslateHelper() },
+                customSpeakHandler = customSpeakHandler
+            ).also { miniTextTranslatePopupOverlay = it }
+            popup.show(
+                selectedText = cleanText,
+                accentColor = accent,
+                serviceScope = serviceScope
+            )
+            return
         }
-        dismissActivePopup()
-        setHostOverlaysVisible(false)
-        overlayController?.dismiss()
-        releaseRetainedBitmap()
-        ocrRequestToken++
-        isActive = false
-        stopSpeaking()
 
-        mainHandler.postDelayed({
-            if (copiedBmp != null) {
-                setHostOverlaysVisible(true)
+        val fullBmp = retainedScreenBitmap?.takeIf { !it.isRecycled }
+        if (fullBmp != null) {
+            val copy = runCatching { fullBmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+            if (copy != null) {
                 try {
-                    SelectionToolbarHelper.launchGoogleLensImage(context, copiedBmp)
+                    showInPlaceImageRegionTranslation(
+                        croppedBitmap = copy,
+                        fallbackNodes = emptyList(),
+                        accentColor = accent
+                    )
                 } finally {
-                    runCatching { if (!copiedBmp.isRecycled) copiedBmp.recycle() }
+                    runCatching { if (!copy.isRecycled) copy.recycle() }
                 }
-            } else if (screenBitmapCapturer !== DEFAULT_BITMAP_CAPTURER || SmartDotAccessibilityService.instance != null) {
-                screenBitmapCapturer { freshBmp ->
-                    mainHandler.post {
-                        setHostOverlaysVisible(true)
-                        if (freshBmp != null) {
-                            try {
-                                SelectionToolbarHelper.launchGoogleLensImage(context, freshBmp)
-                            } finally {
-                                runCatching { if (!freshBmp.isRecycled) freshBmp.recycle() }
-                            }
-                        } else {
-                            SelectionToolbarHelper.launchNativeGoogleLens(context)
-                        }
-                    }
-                }
-            } else {
-                setHostOverlaysVisible(true)
-                SelectionToolbarHelper.launchNativeGoogleLens(context)
+                return
             }
-        }, 180L)
+        }
+
+        Toast.makeText(context, context.getString(R.string.cutout_no_text), Toast.LENGTH_SHORT).show()
     }
 
-    private fun launchLensOnCutout(boxRect: RectF, viewW: Int, viewH: Int) {
+    private fun launchFloatingGoogleTranslateCutout(
+        boxRect: RectF,
+        overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
+        viewW: Int,
+        viewH: Int
+    ) {
+        val accent = runCatching { getAccentColor() }.getOrDefault(Color.parseColor("#00E5FF"))
         val cropped = cropCutoutBitmap(boxRect, viewW, viewH)
-        dismissActivePopup()
-        setHostOverlaysVisible(false)
-        overlayController?.dismiss()
-        releaseRetainedBitmap()
-        ocrRequestToken++
-        isActive = false
-        stopSpeaking()
-
-        mainHandler.postDelayed({
-            setHostOverlaysVisible(true)
-            if (cropped != null) {
-                try {
-                    SelectionToolbarHelper.launchGoogleLensImage(context, cropped)
-                } finally {
-                    runCatching { if (!cropped.isRecycled) cropped.recycle() }
-                }
+        val fallbackCropNodes = mapNodesToCropCoordinates(
+            nodes = overlappingNodes,
+            boxRect = boxRect,
+            viewW = viewW,
+            viewH = viewH,
+            cropW = cropped?.width ?: boxRect.width().toInt().coerceAtLeast(1),
+            cropH = cropped?.height ?: boxRect.height().toInt().coerceAtLeast(1)
+        )
+        try {
+            if (cropped != null || fallbackCropNodes.isNotEmpty()) {
+                showInPlaceImageRegionTranslation(
+                    croppedBitmap = cropped,
+                    fallbackNodes = fallbackCropNodes,
+                    accentColor = accent
+                )
             } else {
-                SelectionToolbarHelper.launchNativeGoogleLens(context)
+                Toast.makeText(context, context.getString(R.string.cutout_no_text), Toast.LENGTH_SHORT).show()
             }
-        }, 180L)
+        } finally {
+            runCatching { if (cropped != null && !cropped.isRecycled) cropped.recycle() }
+        }
+    }
+
+    private fun mapNodesToCropCoordinates(
+        nodes: List<SmartDotAccessibilityService.ScreenTextNode>,
+        boxRect: RectF,
+        viewW: Int,
+        viewH: Int,
+        cropW: Int,
+        cropH: Int
+    ): List<SmartDotAccessibilityService.ScreenTextNode> {
+        if (nodes.isEmpty()) return emptyList()
+        val boxW = boxRect.width().coerceAtLeast(1f)
+        val boxH = boxRect.height().coerceAtLeast(1f)
+        val scaleX = cropW.toFloat() / boxW
+        val scaleY = cropH.toFloat() / boxH
+        return nodes.mapIndexedNotNull { idx, node ->
+            val clean = node.text.trim()
+            if (clean.isEmpty()) return@mapIndexedNotNull null
+            val b = node.boundsInScreen
+            val l = ((b.left.toFloat() - boxRect.left) * scaleX).toInt().coerceIn(0, (cropW - 1).coerceAtLeast(0))
+            val t = ((b.top.toFloat() - boxRect.top) * scaleY).toInt().coerceIn(0, (cropH - 1).coerceAtLeast(0))
+            val r = ((b.right.toFloat() - boxRect.left) * scaleX).toInt().coerceIn(l + 1, cropW.coerceAtLeast(l + 1))
+            val bot = ((b.bottom.toFloat() - boxRect.top) * scaleY).toInt().coerceIn(t + 1, cropH.coerceAtLeast(t + 1))
+            node.copy(
+                id = idx,
+                boundsInScreen = android.graphics.Rect(l, t, r, bot)
+            )
+        }
+    }
+
+    private fun showInPlaceImageRegionTranslation(
+        croppedBitmap: Bitmap?,
+        fallbackNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
+        accentColor: Int
+    ) {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val overlay = imageRegionTranslateOverlay ?: ImageRegionTranslateOverlay(
+            context = context,
+            windowManager = wm,
+            clipboardManager = clipboardManager,
+            ocrHelperProvider = { getOrCreateOcrHelper() },
+            translateHelperProvider = { getOrCreateTranslateHelper() },
+            customSpeakHandler = customSpeakHandler
+        ).also { imageRegionTranslateOverlay = it }
+
+        overlay.show(
+            croppedBitmap = croppedBitmap,
+            fallbackNodes = fallbackNodes,
+            accentColor = accentColor,
+            serviceScope = serviceScope
+        )
     }
 
     @androidx.annotation.VisibleForTesting
@@ -1078,10 +1148,12 @@ class ScreenTextCopyController(
         lastSavedText = trimmed
         lastSavedTimestampMs = System.currentTimeMillis()
 
+        val dbText = if (trimmed.length > 20000) trimmed.take(20000) else trimmed
+        ClipboardSyncHelper.markCaptured(dbText)
+
         val clipData = ClipData.newPlainText("Screen Text Copy", trimmed)
         clipboardManager.setPrimaryClip(clipData)
 
-        val dbText = if (trimmed.length > 20000) trimmed.take(20000) else trimmed
         serviceScope.launch {
             withContext(Dispatchers.IO) {
                 SmartDotDatabase.getDatabase(context)
@@ -1105,6 +1177,8 @@ class ScreenTextCopyController(
         isActive = false
         scanCompleted = false
         overlayController?.dismiss()
+        imageRegionTranslateOverlay?.dismiss()
+        miniTextTranslatePopupOverlay?.dismiss()
         releaseRetainedBitmap()
         stopSpeaking()
         setHostOverlaysVisible(true)
@@ -1117,6 +1191,10 @@ class ScreenTextCopyController(
         stopSpeaking()
         overlayController?.dismiss()
         overlayController = null
+        imageRegionTranslateOverlay?.dismiss()
+        imageRegionTranslateOverlay = null
+        miniTextTranslatePopupOverlay?.dismiss()
+        miniTextTranslatePopupOverlay = null
         ocrHelper?.close()
         ocrHelper = null
         translateHelper?.close()

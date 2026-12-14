@@ -208,6 +208,18 @@ class FloatingService : Service() {
         refreshInMemoryCaches()
     }
 
+    private var isPrimaryClipListenerRegistered = false
+    private val primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (::clipboardManager.isInitialized) {
+            ClipboardSyncHelper.captureIfNew(
+                context = this,
+                clipboardManager = clipboardManager,
+                scope = serviceScope,
+                requireTimestampChange = false
+            )
+        }
+    }
+
     private fun isDeviceLocked(): Boolean {
         val kg = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -279,6 +291,12 @@ class FloatingService : Service() {
             isPrefListenerRegistered = true
         }
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        if (!isPrimaryClipListenerRegistered) {
+            runCatching {
+                clipboardManager.addPrimaryClipChangedListener(primaryClipChangedListener)
+                isPrimaryClipListenerRegistered = true
+            }
+        }
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         if (!isScreenStateReceiverRegistered) {
             val screenFilter = IntentFilter().apply {
@@ -341,10 +359,106 @@ class FloatingService : Service() {
         }
     }
 
+    internal fun getCurrentScreenBoundsPx(
+        expectedOrientation: Int = resources.configuration.orientation
+    ): Pair<Int, Int> {
+        var widthPx = 0
+        var heightPx = 0
+        if (::windowManager.isInitialized) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    val b = windowManager.currentWindowMetrics.bounds
+                    widthPx = b.width()
+                    heightPx = b.height()
+                }
+            }
+            if (widthPx <= 0 || heightPx <= 0) {
+                runCatching {
+                    val dm = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay?.getRealMetrics(dm)
+                    if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                        widthPx = dm.widthPixels
+                        heightPx = dm.heightPixels
+                    }
+                }
+            }
+        }
+        if (widthPx <= 0 || heightPx <= 0) {
+            widthPx = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            heightPx = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        }
+        if (expectedOrientation == Configuration.ORIENTATION_LANDSCAPE && widthPx < heightPx) {
+            return heightPx to widthPx
+        }
+        if (expectedOrientation == Configuration.ORIENTATION_PORTRAIT && widthPx > heightPx) {
+            return heightPx to widthPx
+        }
+        return widthPx to heightPx
+    }
+
+    internal fun clampFloatingDotAndUpdateLayout(
+        expectedOrientation: Int = resources.configuration.orientation
+    ) {
+        if (!::floatingView.isInitialized || !::params.isInitialized || !::windowManager.isInitialized) return
+        if (!isFloatingViewAdded && !floatingView.isAttachedToWindow) return
+
+        val (screenW, screenH) = getCurrentScreenBoundsPx(expectedOrientation)
+        val dotW = when {
+            floatingView.width > 0 -> floatingView.width
+            ::imgFloatingDot.isInitialized && imgFloatingDot.layoutParams?.width ?: 0 > 0 ->
+                imgFloatingDot.layoutParams.width
+            else -> (56 * density).toInt().coerceAtLeast(1)
+        }
+        val dotH = when {
+            floatingView.height > 0 -> floatingView.height
+            ::imgFloatingDot.isInitialized && imgFloatingDot.layoutParams?.height ?: 0 > 0 ->
+                imgFloatingDot.layoutParams.height
+            else -> (56 * density).toInt().coerceAtLeast(1)
+        }
+        val maxX = (screenW - dotW).coerceAtLeast(0)
+        val maxY = (screenH - dotH).coerceAtLeast(0)
+        val clampedX = params.x.coerceIn(0, maxX)
+        val clampedY = params.y.coerceIn(0, maxY)
+        params.x = clampedX
+        params.y = clampedY
+        lastX = clampedX
+        lastY = clampedY
+        if (::prefs.isInitialized) {
+            saveLocation(clampedX, clampedY)
+        }
+        if (!isShieldHidden) {
+            floatingView.visibility = View.VISIBLE
+            if (::imgFloatingDot.isInitialized) {
+                imgFloatingDot.visibility = View.VISIBLE
+            }
+        }
+        runCatching { windowManager.updateViewLayout(floatingView, params) }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::windowManager.isInitialized && ::prefs.isInitialized) {
-            setupSidebarWidget()
+        if (!::windowManager.isInitialized) {
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        }
+        if (!::prefs.isInitialized) {
+            prefs = getSharedPreferences("smart_dot_prefs", Context.MODE_PRIVATE)
+        }
+        density = resources.displayMetrics.density
+        clampFloatingDotAndUpdateLayout(newConfig.orientation)
+        setupSidebarWidget(newConfig.orientation)
+        if (activePopupWindow?.isShowing == true) {
+            if (isPopupAlignedToEdge) {
+                showSidebarPanel()
+            } else {
+                showAssistantSidebar()
+            }
+        }
+        Handler(Looper.getMainLooper()).post {
+            if (::windowManager.isInitialized && ::prefs.isInitialized) {
+                clampFloatingDotAndUpdateLayout(newConfig.orientation)
+                setupSidebarWidget(newConfig.orientation)
+            }
         }
     }
 
@@ -645,6 +759,10 @@ class FloatingService : Service() {
         }
 
         params.gravity = Gravity.TOP or Gravity.START
+        val (initialScreenW, initialScreenH) = getCurrentScreenBoundsPx()
+        val approxDotSize = (prefs.getInt("dot_size", 56) * density).toInt().coerceAtLeast(1)
+        lastX = lastX.coerceIn(0, (initialScreenW - approxDotSize).coerceAtLeast(0))
+        lastY = lastY.coerceIn(0, (initialScreenH - approxDotSize).coerceAtLeast(0))
         params.x = lastX
         params.y = lastY
 
@@ -677,12 +795,12 @@ class FloatingService : Service() {
                             rawEvent.recycle()
                         }
 
-                        // Precalculate boundaries on touch down to avoid costly work during dragging (ACTION_MOVE)
-                        val metrics = resources.displayMetrics
+                        // Precalculate boundaries on touch down using real rotated window bounds
+                        val (screenW, screenH) = getCurrentScreenBoundsPx()
                         val dotWidth = floatingView.width.coerceAtLeast((56 * density).toInt())
                         val dotHeight = floatingView.height.coerceAtLeast((56 * density).toInt())
-                        maxX = (metrics.widthPixels - dotWidth).coerceAtLeast(0)
-                        maxY = (metrics.heightPixels - dotHeight).coerceAtLeast(0)
+                        maxX = (screenW - dotWidth).coerceAtLeast(0)
+                        maxY = (screenH - dotHeight).coerceAtLeast(0)
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -940,8 +1058,7 @@ class FloatingService : Service() {
             val inflater = getSystemService(Context.LAYOUT_INFLATER_SERVICE) as LayoutInflater
             val popupView = inflater.inflate(R.layout.floating_popup_layout, null)
 
-            val screenWidth = resources.displayMetrics.widthPixels
-            val screenHeight = resources.displayMetrics.heightPixels
+            val (screenWidth, screenHeight) = getCurrentScreenBoundsPx()
             val currentDensity = resources.displayMetrics.density
 
             val popupWidthDp = cachedPopupWidthDp
@@ -1767,6 +1884,15 @@ class FloatingService : Service() {
     }
 
     private fun prewarmFloatingWebViews() {
+        runCatching {
+            val webViewDir = (applicationContext ?: this).getDir("webview", Context.MODE_PRIVATE)
+            listOf("variations_seed", "variations_seed_new").forEach { name ->
+                val f = java.io.File(webViewDir, name)
+                if (f.exists() && f.length() == 0L) {
+                    f.delete()
+                }
+            }
+        }
         runCatching { getOrCreateCachedBrowserWebView() }
         runCatching { getOrCreateCachedGoogleAiWebView() }
         runCatching { FloatingMiniApps.prewarmMetaAiWebView(this@FloatingService) }
@@ -1774,10 +1900,11 @@ class FloatingService : Service() {
     }
 
     private fun createPrewarmedWebView(initialUrl: String): WebView {
-        return WebView(this).apply {
+        val appCtx = applicationContext ?: this
+        return WebView(appCtx).apply {
             setBackgroundColor(Color.WHITE)
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            FloatingMiniApps.configureWebViewCommon(this@FloatingService, this, desktopMode = false)
+            FloatingMiniApps.configureWebViewCommon(appCtx, this, desktopMode = false)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
@@ -2820,15 +2947,22 @@ class FloatingService : Service() {
             contentDescription = actionLabel
         }
 
-        val labelReserveDp = if (hideShortcutLabels) 4f else 24f
+        val labelReserveDp = if (hideShortcutLabels) 2f else 15f
         val maxCircleRoom = (rowHeightDp - labelReserveDp).coerceAtLeast(18f)
-        val configuredCircleDp = (cachedIconCircleSizeDp.toFloat() * presetFactor * colScale).coerceIn(18f, maxCircleRoom)
-        val maxIconRoom = (configuredCircleDp * if (isBareIcon) 0.92f else 0.72f).coerceAtLeast(12f)
-        val effectiveIconRoom = if (isBareIcon || isSquareOutline) {
-            (configuredCircleDp * 0.80f).coerceIn(13f, maxIconRoom)
-        } else {
-            (configuredCircleDp * 0.62f).coerceIn(12f, maxIconRoom)
+        val presetIconDp = PanelIconStyleHelper.presetToIconDp(iconSizePreset)
+        val circleScaleFactor = cachedIconCircleSizeDp.toFloat() / PanelIconStyleHelper.DEFAULT_ICON_CIRCLE_SIZE_DP.toFloat()
+        val desiredIconDp = presetIconDp * circleScaleFactor * colScale
+        val desiredCircleDp = if (isBareIcon) desiredIconDp else desiredIconDp * 1.24f
+        val configuredCircleDp = desiredCircleDp.coerceIn(18f, maxCircleRoom)
+        val iconRatioCap = when {
+            isBareIcon -> 1.0f
+            isSquareOutline -> 0.88f
+            else -> 0.82f
         }
+        val effectiveIconRoom = desiredIconDp.coerceIn(
+            if (isBareIcon || isSquareOutline) 13f else 12f,
+            (configuredCircleDp * iconRatioCap).coerceAtLeast(13f)
+        )
         val useCustomAccent = cachedApplyCustomAccentColor
         val iconTint = PanelIconStyleHelper.resolveIconTint(
             style = iconPackStyle,
@@ -2847,7 +2981,7 @@ class FloatingService : Service() {
             layoutParams = LinearLayout.LayoutParams(circlePx, circlePx).apply {
                 bottomMargin = when {
                     hideShortcutLabels -> 0
-                    rowHeightDp < 60f || gridCols >= 5 -> (1 * density).toInt()
+                    iconSizePreset == "Extra Large" || rowHeightDp < 60f || gridCols >= 5 -> (0.5f * density).toInt()
                     else -> (1.5f * density).toInt()
                 }
             }
@@ -2986,7 +3120,7 @@ class FloatingService : Service() {
         val pagesList = ArrayList<View>()
 
         val popupHeightDp = cachedPopupHeightDp
-        val overheadDp = if (hideShortcutLabels) 66f else 78f
+        val overheadDp = if (hideShortcutLabels) 62f else 72f
         val rowHeightDp = ((popupHeightDp - overheadDp - gridRows * 2f) / gridRows.toFloat()).coerceAtLeast(36f)
         val pagePadPx = (2 * density).toInt()
 
@@ -5081,7 +5215,9 @@ class FloatingService : Service() {
         return ((yPercent.coerceIn(0, 100) / 100f) * maxSafeSidebarY).roundToInt().coerceIn(0, maxSafeSidebarY)
     }
 
-    private fun setupSidebarWidget() {
+    private fun setupSidebarWidget(
+        expectedOrientation: Int = resources.configuration.orientation
+    ) {
         val sidebarEnabled = prefs.getBoolean("sidebar_enabled", true)
         val sidebarEdge = prefs.getString("sidebar_edge", "Right") ?: "Right"
         val accentColorHex = prefs.getString("dot_color", "#00E5FF") ?: "#00E5FF"
@@ -5103,9 +5239,13 @@ class FloatingService : Service() {
             return
         }
 
+        val screenHeight = getCurrentScreenBoundsPx(expectedOrientation).second
+        val navExclusionPx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(screenHeight / 8)
         // Touch zone stays ergonomic (25..45px) while the visible bar scales cleanly 3dp..16dp
         val touchWidthPx = EdgeGestureDetector.mapSidebarWidthDpToTouchPx(sidebarWidthDp)
-        val handleHeight = (sidebarHeight * density).toInt().coerceAtLeast(1)
+        val rawHandleHeight = (sidebarHeight * density).toInt().coerceAtLeast(1)
+        val maxVisibleHandleHeight = (screenHeight - navExclusionPx).coerceAtLeast((36f * density).toInt())
+        val handleHeight = rawHandleHeight.coerceAtMost(maxVisibleHandleHeight)
         val minVisualPx = (3f * density).roundToInt().coerceAtLeast(3)
         val visualPillWidthPx = (sidebarWidthDp * density).roundToInt().coerceIn(minVisualPx, touchWidthPx)
         val pillGravity = if (sidebarEdge == "Right") {
@@ -5113,8 +5253,6 @@ class FloatingService : Service() {
         } else {
             Gravity.START or Gravity.CENTER_VERTICAL
         }
-        val screenHeight = resources.displayMetrics.heightPixels
-        val navExclusionPx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(screenHeight / 8)
         val yPercent = resolveSidebarVerticalPercent(prefs, screenHeight, handleHeight, navExclusionPx)
         val targetSidebarY = computeSidebarY(yPercent, screenHeight, handleHeight, navExclusionPx)
 
@@ -5141,6 +5279,12 @@ class FloatingService : Service() {
         ) {
             existingParams.width = touchWidthPx
             existingParams.height = handleHeight
+            existingParams.gravity = if (sidebarEdge == "Right") {
+                Gravity.TOP or Gravity.END
+            } else {
+                Gravity.TOP or Gravity.START
+            }
+            existingParams.x = 0
             existingParams.y = targetSidebarY
 
             val pillLp = (existingPill.layoutParams as? FrameLayout.LayoutParams)
@@ -5151,6 +5295,9 @@ class FloatingService : Service() {
             existingPill.layoutParams = pillLp
             existingPill.background = buildSidebarPillBackground(activeColor, visualPillWidthPx, sidebarStyle, sidebarEdge)
             existingContainer.alpha = targetIdleAlpha
+            if (!isShieldHidden) {
+                existingContainer.visibility = View.VISIBLE
+            }
 
             edgeGestureDetector?.apply {
                 minStep1DistancePx = EdgeGestureDetector.sensitivityToStep1Px(sidebarTouchSensitivity)
@@ -5205,7 +5352,7 @@ class FloatingService : Service() {
 
         val detector = EdgeGestureDetector(
             density = density,
-            screenHeightProvider = { resources.displayMetrics.heightPixels },
+            screenHeightProvider = { getCurrentScreenBoundsPx().second },
             onGestureDetected = { gesture ->
                 executeEdgeGesture(gesture)
             },
@@ -5326,6 +5473,10 @@ class FloatingService : Service() {
         if (isPrefListenerRegistered && ::prefs.isInitialized) {
             runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefsChangeListener) }
             isPrefListenerRegistered = false
+        }
+        if (isPrimaryClipListenerRegistered && ::clipboardManager.isInitialized) {
+            runCatching { clipboardManager.removePrimaryClipChangedListener(primaryClipChangedListener) }
+            isPrimaryClipListenerRegistered = false
         }
         SmartDotAccessibilityService.onShieldStateChangedListener = null
         SmartDotAccessibilityService.onSystemUiOverlayEventListener = null

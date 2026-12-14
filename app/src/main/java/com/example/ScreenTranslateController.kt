@@ -301,10 +301,12 @@ class ScreenTranslateController(
         lastSavedText = trimmed
         lastSavedTimestampMs = System.currentTimeMillis()
 
+        val dbText = if (trimmed.length > 20000) trimmed.take(20000) else trimmed
+        ClipboardSyncHelper.markCaptured(dbText)
+
         val clipData = ClipData.newPlainText("Translated text", trimmed)
         clipboardManager.setPrimaryClip(clipData)
 
-        val dbText = if (trimmed.length > 20000) trimmed.take(20000) else trimmed
         serviceScope.launch {
             withContext(Dispatchers.IO) {
                 SmartDotDatabase.getDatabase(context)

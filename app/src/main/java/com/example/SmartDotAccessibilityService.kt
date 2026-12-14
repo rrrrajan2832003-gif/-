@@ -50,6 +50,12 @@ class SmartDotAccessibilityService : AccessibilityService() {
     )
 
     private var clipboardManager: ClipboardManager? = null
+    private var isPrimaryClipListenerRegistered = false
+    private val primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (!isUserPaused) {
+            syncGlobalClipboard(requireTimestampChange = false)
+        }
+    }
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     private var shakePrefs: SharedPreferences? = null
@@ -115,8 +121,20 @@ class SmartDotAccessibilityService : AccessibilityService() {
         clipboardManager = runCatching {
             getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         }.getOrNull()
+        registerPrimaryClipListenerIfNeeded()
         setupBackgroundShakeAndNotifications()
         onAccessibilityConnectionChangedListener?.invoke(true)
+    }
+
+    internal fun registerPrimaryClipListenerIfNeeded() {
+        if (isPrimaryClipListenerRegistered) return
+        val cm = clipboardManager ?: runCatching {
+            getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        }.getOrNull()?.also { clipboardManager = it } ?: return
+        runCatching {
+            cm.addPrimaryClipChangedListener(primaryClipChangedListener)
+            isPrimaryClipListenerRegistered = true
+        }
     }
 
     private fun setupBackgroundShakeAndNotifications() {
@@ -386,6 +404,10 @@ class SmartDotAccessibilityService : AccessibilityService() {
             isShakeListenerRegistered = false
         }
         releaseShakeWakeLock()
+        if (isPrimaryClipListenerRegistered) {
+            runCatching { clipboardManager?.removePrimaryClipChangedListener(primaryClipChangedListener) }
+            isPrimaryClipListenerRegistered = false
+        }
         serviceScope.cancel()
         if (isShieldActive) {
             isShieldActive = false

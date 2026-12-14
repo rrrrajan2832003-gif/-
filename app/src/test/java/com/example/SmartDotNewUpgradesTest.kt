@@ -201,24 +201,55 @@ class SmartDotNewUpgradesTest {
             val overlay = getSelectionControllerOverlay(controller)!!
             assertTrue(overlay.isShowing())
 
-            // Simulate tapping Google Lens inside the Selection Toolbar
-            val lensBtn = getOverlayRoot(overlay).findViewById<View>(R.id.btn_inline_word_lens)
-            assertNotNull(lensBtn)
-            lensBtn.performClick()
+            val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val fwm = FloatingWindowManager(appContext, wm)
+            try {
+                // Inject a FloatingWindowManager provider so tapping Floating Google Translate opens inside Floating Browser
+                val fwmField = ScreenTextCopyController::class.java
+                    .getDeclaredField("floatingWindowManagerProvider")
+                    .apply { isAccessible = true }
+                val provider: () -> FloatingWindowManager? = { fwm }
+                fwmField.set(controller, provider)
 
-            // Overlay must dismiss immediately before Lens screenshot/launch
-            assertFalse("Word overlay must hide immediately on Lens tap", overlay.isShowing())
-            assertFalse(controller.isOverlayShowing())
+                // Simulate tapping Floating Google Translate inside the Selection Toolbar
+                val translateBtn = getOverlayRoot(overlay).findViewById<View>(R.id.btn_inline_word_google_translate)
+                assertNotNull(translateBtn)
+                translateBtn.performClick()
 
-            ShadowLooper.idleMainLooper(220L, TimeUnit.MILLISECONDS)
-            val launched = Shadows.shadowOf(appContext).nextStartedActivity
-            assertNotNull("Google Lens intent must fire cleanly after 180ms", launched)
-            assertEquals("com.google.ar.lens", launched.`package`)
-            assertEquals(Intent.ACTION_SEND, launched.action)
+                // Overlay must dismiss immediately and launch instant in-place ImageRegionTranslateOverlay (zero WebView/Lens)
+                assertFalse("Word overlay must hide immediately on Floating Google Translate tap", overlay.isShowing())
+                assertFalse(controller.isOverlayShowing())
+
+                ShadowLooper.idleMainLooper(220L, TimeUnit.MILLISECONDS)
+                assertEquals(
+                    "Image region translation must not open any browser/Lens window",
+                    0,
+                    fwm.getOpenWindowIds().size
+                )
+                assertTrue(
+                    "In-place ImageRegionTranslateOverlay must open immediately",
+                    controller.isImageRegionTranslateShowing()
+                )
+            } finally {
+                fwm.closeAllWindows()
+            }
         } finally {
             controller.release()
             scope.cancel()
         }
+    }
+
+    private fun findFirstWebView(root: View): android.webkit.WebView? {
+        val q = ArrayDeque<View>()
+        q.add(root)
+        while (q.isNotEmpty()) {
+            val v = q.removeFirst()
+            if (v is android.webkit.WebView) return v
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) q.add(v.getChildAt(i))
+            }
+        }
+        return null
     }
 
     @Test

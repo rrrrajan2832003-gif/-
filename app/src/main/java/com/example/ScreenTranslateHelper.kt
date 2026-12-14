@@ -22,6 +22,7 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * Performs 100% free screen & phrase translation:
@@ -282,6 +283,106 @@ class ScreenTranslateHelper(
         }
     }
 
+    /**
+     * Online-only single-text translation via translate.googleapis.com/translate_a/single.
+     * Never invokes ML Kit offline Translation.getClient(...).
+     */
+    suspend fun translateOnlineOnly(text: String): TranslationResult? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val targetCode = resolveTargetLanguage(clean)
+        val onlinePair = runCatching {
+            performOnlineRequest(targetCode, clean)
+        }.getOrNull() ?: return null
+        return TranslationResult(
+            originalText = clean,
+            translatedText = onlinePair.first.trim(),
+            sourceLanguageTag = onlinePair.second.ifBlank { "auto" },
+            targetLanguageTag = targetCode
+        )
+    }
+
+    /**
+     * Online-only batch translation for OCR lines inside a cropped image region.
+     * Joins all lines with '\n' into ONE single HTTP GET request on Dispatchers.IO and maps
+     * translated segments back 1:1 to each node's boundingBox. Never invokes ML Kit Translation.getClient(...).
+     */
+    suspend fun translateLinesBatchOnlineOnly(
+        nodes: List<SmartDotAccessibilityService.ScreenTextNode>
+    ): List<TranslatedNode> {
+        val validNodes = nodes.mapNotNull { node ->
+            val clean = node.text.replace('\n', ' ').trim()
+            if (clean.isEmpty()) null else node to clean
+        }
+        if (validNodes.isEmpty()) return emptyList()
+
+        val joinedSource = validNodes.joinToString("\n") { it.second }
+        val targetCode = resolveTargetLanguage(joinedSource)
+        val onlinePair = runCatching {
+            performOnlineRequest(targetCode, joinedSource)
+        }.getOrNull() ?: return emptyList()
+
+        val rawTranslated = onlinePair.first
+        val detectedSrc = onlinePair.second.ifBlank { "auto" }
+        val splitTranslated = rawTranslated.split('\n')
+
+        val mappedTexts: List<String> = when {
+            validNodes.size == 1 -> listOf(rawTranslated.trim())
+            splitTranslated.size >= validNodes.size -> {
+                validNodes.indices.map { i ->
+                    if (i < validNodes.lastIndex) {
+                        splitTranslated[i].trim()
+                    } else {
+                        splitTranslated.subList(i, splitTranslated.size).joinToString(" ").trim()
+                    }
+                }
+            }
+            else -> {
+                val words = rawTranslated.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (words.isEmpty()) {
+                    validNodes.map { it.second }
+                } else {
+                    val totalChars = validNodes.sumOf { it.second.length }.coerceAtLeast(1)
+                    var wordCursor = 0
+                    validNodes.mapIndexed { i, (_, src) ->
+                        if (i == validNodes.lastIndex) {
+                            if (wordCursor < words.size) {
+                                words.subList(wordCursor, words.size).joinToString(" ")
+                            } else {
+                                ""
+                            }
+                        } else {
+                            val share = ((src.length.toFloat() / totalChars.toFloat()) * words.size)
+                                .roundToInt()
+                                .coerceAtLeast(1)
+                            val end = (wordCursor + share).coerceAtMost(words.size)
+                            val chunk = if (wordCursor < end) {
+                                words.subList(wordCursor, end).joinToString(" ")
+                            } else {
+                                ""
+                            }
+                            wordCursor = end
+                            chunk
+                        }
+                    }
+                }
+            }
+        }
+
+        return validNodes.mapIndexed { idx, (node, originalLine) ->
+            val translatedLine = mappedTexts.getOrNull(idx)?.trim().orEmpty().ifEmpty { originalLine }
+            TranslatedNode(
+                node = node,
+                result = TranslationResult(
+                    originalText = originalLine,
+                    translatedText = translatedLine,
+                    sourceLanguageTag = detectedSrc,
+                    targetLanguageTag = targetCode
+                )
+            )
+        }
+    }
+
     private suspend fun translateWithClient(
         sourceCode: String,
         targetCode: String,
@@ -337,6 +438,20 @@ class ScreenTranslateHelper(
             "Italian",
             "Russian"
         )
+
+        /**
+         * Smart bi-directional auto-language detection:
+         * - Checks if the input text contains Devanagari characters (\u0900..\u097F).
+         * - If Devanagari (Hindi) characters are present, returns "en" (English).
+         * - Otherwise (English or any other language), returns "hi" (Hindi).
+         */
+        fun resolveTargetLanguage(text: String): String {
+            return if (text.any { it in '\u0900'..'\u097F' }) {
+                "en"
+            } else {
+                "hi"
+            }
+        }
 
         fun parseGoogleFreeTranslateJson(jsonBody: String): Pair<String, String>? {
             val root = JSONArray(jsonBody)

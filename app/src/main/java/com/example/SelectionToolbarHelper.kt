@@ -322,6 +322,19 @@ object SelectionToolbarHelper {
 
     fun buildBrowserImageSearchUrl(): String = "https://lens.google.com/v3/upload"
 
+    fun resolveTargetLanguage(text: String): String =
+        ScreenTranslateHelper.resolveTargetLanguage(text)
+
+    fun buildGoogleTranslateTextUrl(
+        text: String,
+        targetLangCode: String = resolveTargetLanguage(text)
+    ): String {
+        val clean = text.trim()
+        val tl = targetLangCode.trim().ifEmpty { resolveTargetLanguage(clean) }
+        val encoded = runCatching { URLEncoder.encode(clean, "UTF-8") }.getOrDefault(clean)
+        return "https://translate.google.com/?sl=auto&tl=$tl&text=$encoded&op=translate"
+    }
+
     enum class ToolbarAction(
         val id: String,
         val label: String,
@@ -388,11 +401,11 @@ object SelectionToolbarHelper {
             iconRes = R.drawable.ic_toolbar_full_translate,
             contentDesc = "Full Screen Translate"
         ),
-        GOOGLE_LENS(
-            id = "google_lens",
-            label = "Google Lens",
-            iconRes = R.drawable.ic_toolbar_lens,
-            contentDesc = "Open in Google Lens"
+        FLOATING_GOOGLE_TRANSLATE(
+            id = "floating_google_translate",
+            label = "Google Translate",
+            iconRes = R.drawable.ic_toolbar_google_translate,
+            contentDesc = "Open Floating Google Translate"
         ),
         COPY_IMAGE(
             id = "copy_image",
@@ -404,6 +417,7 @@ object SelectionToolbarHelper {
         companion object {
             fun fromId(id: String): ToolbarAction? = when (id) {
                 "gemini" -> FLOATING_BROWSER
+                "google_lens" -> FLOATING_GOOGLE_TRANSLATE
                 else -> entries.find { it.id == id }
             }
         }
@@ -411,7 +425,7 @@ object SelectionToolbarHelper {
 
     val DEFAULT_ORDER: List<ToolbarAction> = listOf(
         ToolbarAction.SHARE,
-        ToolbarAction.GOOGLE_LENS,
+        ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
         ToolbarAction.FLOATING_BROWSER,
         ToolbarAction.CHATGPT,
         ToolbarAction.SEARCH,

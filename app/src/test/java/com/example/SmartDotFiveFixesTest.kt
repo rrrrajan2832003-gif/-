@@ -79,7 +79,7 @@ class SmartDotFiveFixesTest {
             ToolbarAction.SHARE,
             ToolbarAction.FULL_SCREEN_TRANSLATE,
             ToolbarAction.GOOGLE_AI_MODE,
-            ToolbarAction.GOOGLE_LENS,
+            ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
             ToolbarAction.COPY_IMAGE
         )
         toHide.forEach { action ->
