@@ -169,11 +169,11 @@ class SmartDotTwentySevenUpgradesTest {
             assertEquals(0, appContext.resources.getIdentifier("btn_mini_translate_listen", "id", appContext.packageName))
             assertNull(root.findViewWithTag<View>("mini_translate_listen"))
 
-            // Copy button is cleanly outside the popup card
+            // Copy button is cleanly inline inside the compact popup card alongside Close X
             val copyBtn = root.findViewById<ImageButton>(R.id.btn_mini_translate_copy)
             assertNotNull(copyBtn)
-            assertNotEquals(card, copyBtn.parent)
-            assertNull("Copy button must not be inside card", card.findViewById<View>(R.id.btn_mini_translate_copy))
+            assertNotNull("Copy button must live inside card", card.findViewById<View>(R.id.btn_mini_translate_copy))
+            assertEquals(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, card.layoutParams.width)
             copyBtn.performClick()
             assertEquals("सुप्रभात", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
@@ -298,16 +298,16 @@ class SmartDotTwentySevenUpgradesTest {
             val card = regionOverlay.getCardContainerView()!!
             val badge = root.findViewWithTag<TextView>("region_translate_lang_badge")
             assertNotNull(badge)
+            assertEquals(View.GONE, badge.visibility)
 
             // Listen/Speak button is completely removed
             assertEquals(0, appContext.resources.getIdentifier("btn_region_translate_speak", "id", appContext.packageName))
             assertNull(root.findViewWithTag<View>("region_translate_listen"))
 
-            // Copy button is outside the popup card and copies translated text to clipboard
+            // Copy button is inline inside the compact popup card alongside Close X
             val copyAllBtn = root.findViewById<View>(R.id.btn_region_translate_copy)
             assertNotNull(copyAllBtn)
-            assertNotEquals(card, copyAllBtn.parent)
-            assertNull("Copy button must not be inside card", card.findViewById<View>(R.id.btn_region_translate_copy))
+            assertNotNull("Copy button must be inside card", card.findViewById<View>(R.id.btn_region_translate_copy))
             copyAllBtn.performClick()
             assertEquals("घर में स्वागत है", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 

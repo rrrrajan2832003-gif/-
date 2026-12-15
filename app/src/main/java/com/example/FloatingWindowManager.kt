@@ -523,7 +523,7 @@ class FloatingWindowManager(
         }
 
         // 1. Sleek Top Title Bar: [☰] [Icon] [Title]   [_] [□] [✕]
-        val headerHeightPx = (40 * density).toInt()
+        val headerHeightPx = (32 * density).toInt()
         val titleBar = LinearLayout(context).apply {
             tag = "fw_title_bar_$windowId"
             orientation = LinearLayout.HORIZONTAL
@@ -546,18 +546,18 @@ class FloatingWindowManager(
         val btnMenu = TextView(context).apply {
             tag = "fw_btn_menu_$windowId"
             text = "☰"
-            textSize = 16f
+            textSize = 14.5f
             gravity = Gravity.CENTER
             setTextColor(headerTextColor)
             contentDescription = "Menu $title"
-            layoutParams = LinearLayout.LayoutParams((36 * density).toInt(), (36 * density).toInt()).apply {
+            layoutParams = LinearLayout.LayoutParams((30 * density).toInt(), (30 * density).toInt()).apply {
                 marginEnd = (2 * density).toInt()
             }
         }
 
         val iconView = ImageView(context).apply {
-            layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt()).apply {
-                marginEnd = (6 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams((14 * density).toInt(), (14 * density).toInt()).apply {
+                marginEnd = (5 * density).toInt()
             }
             setImageResource(iconRes)
             setColorFilter(headerTextColor, PorterDuff.Mode.SRC_IN)
@@ -568,7 +568,7 @@ class FloatingWindowManager(
             tag = "fw_title_text_$windowId"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             text = title
-            textSize = 13.5f
+            textSize = 12.5f
             setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
             setTextColor(headerTextColor)
             maxLines = 1
@@ -576,14 +576,14 @@ class FloatingWindowManager(
         }
 
         fun createChromeBtn(symbol: String, btnTag: String, desc: String): ImageButton {
-            val sizePx = (34 * density).toInt()
+            val sizePx = (28 * density).toInt()
             return ImageButton(context).apply {
                 tag = btnTag
                 contentDescription = desc
                 layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
                 setBackgroundColor(Color.TRANSPARENT)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding((7 * density).toInt(), (7 * density).toInt(), (7 * density).toInt(), (7 * density).toInt())
+                setPadding((5 * density).toInt(), (5 * density).toInt(), (5 * density).toInt(), (5 * density).toInt())
                 setColorFilter(headerTextColor, PorterDuff.Mode.SRC_IN)
                 val res = when (symbol) {
                     "min" -> R.drawable.ic_fw_minimize

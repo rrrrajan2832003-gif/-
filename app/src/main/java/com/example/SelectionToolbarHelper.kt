@@ -376,7 +376,7 @@ object SelectionToolbarHelper {
         TRANSLATE(
             id = "translate",
             label = "Translate Selection",
-            iconRes = R.drawable.ic_toolbar_translate,
+            iconRes = R.drawable.ic_toolbar_google_translate,
             contentDesc = "Translate selection"
         ),
         SEARCH(
@@ -424,7 +424,7 @@ object SelectionToolbarHelper {
         FLOATING_GOOGLE_TRANSLATE(
             id = "floating_google_translate",
             label = "Google Translate",
-            iconRes = R.drawable.ic_toolbar_google_translate,
+            iconRes = R.drawable.ic_toolbar_translate,
             contentDesc = "Open Floating Google Translate"
         ),
         COPY_IMAGE(
@@ -445,7 +445,7 @@ object SelectionToolbarHelper {
 
     val DEFAULT_ORDER: List<ToolbarAction> = listOf(
         ToolbarAction.SHARE,
-        ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
+        ToolbarAction.TRANSLATE,
         ToolbarAction.FLOATING_BROWSER,
         ToolbarAction.CHATGPT,
         ToolbarAction.SEARCH,
@@ -454,7 +454,7 @@ object SelectionToolbarHelper {
         ToolbarAction.FULL_SCREEN_TRANSLATE,
         ToolbarAction.SPEAK,
         ToolbarAction.GOOGLE_AI_MODE,
-        ToolbarAction.TRANSLATE,
+        ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
         ToolbarAction.COPY
     )
 

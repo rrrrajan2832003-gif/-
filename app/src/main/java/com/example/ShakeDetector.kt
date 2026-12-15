@@ -12,7 +12,7 @@ import kotlin.math.sqrt
  * Supports [suppressFor] so phone unlock / screen-on / fingerprint vibration does not false-trigger.
  */
 class ShakeDetector(
-    @Volatile private var thresholdAccel: Float = 28f,
+    @Volatile private var thresholdAccel: Float = 36f,
     private val windowMs: Long = 800L,
     private val minPeakGapMs: Long = 100L,
     private val cooldownMs: Long = 900L,

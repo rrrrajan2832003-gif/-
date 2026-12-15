@@ -1029,22 +1029,22 @@
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center"
-                android:layout_marginBottom="8dp">
+                android:layout_marginBottom="4dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Auto"
                     android:textColor="#94A3B8"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
                     android:src="@android:drawable/ic_menu_share"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_marginEnd="6dp"
                     android:tint="#00E5FF" />
 
                 <Spinner
@@ -1058,43 +1058,43 @@
             <Button
                 android:id="@+id/btn_translate_screen"
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
-                android:layout_marginBottom="6dp"
+                android:layout_height="30dp"
+                android:layout_marginBottom="4dp"
                 android:backgroundTint="#00E5FF"
                 android:gravity="center"
                 android:padding="0dp"
                 android:text="@string/screen_translate_button_label"
                 android:textAllCaps="false"
                 android:textColor="#000000"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <EditText
                 android:id="@+id/et_translate_input"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="44dp"
                 android:hint="Type text or copy clipboard to translate..."
                 android:textColorHint="#475569"
                 android:textColor="#FFFFFF"
-                android:textSize="11.5sp"
+                android:textSize="10.5sp"
                 android:background="#1E293B"
-                android:padding="6dp"
+                android:padding="5dp"
                 android:gravity="top|start"
                 android:inputType="textMultiLine"
                 android:scrollbars="vertical"
                 android:overScrollMode="ifContentScrolls"
-                android:layout_marginBottom="6dp" />
+                android:layout_marginBottom="4dp" />
 
             <Button
                 android:id="@+id/btn_trigger_translate"
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
+                android:layout_height="30dp"
                 android:text="Translate Text"
                 android:textColor="#000000"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:textStyle="bold"
                 android:backgroundTint="#00E5FF"
-                android:layout_marginBottom="6dp"
+                android:layout_marginBottom="4dp"
                 android:padding="0dp" />
 
             <TextView
@@ -1102,7 +1102,7 @@
                 android:layout_height="wrap_content"
                 android:text="Translated Result:"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9.5sp"
                 android:textStyle="bold"
                 android:layout_marginBottom="2dp" />
 
@@ -1112,7 +1112,7 @@
                 android:layout_weight="1"
                 android:background="#0F172A"
                 android:orientation="vertical"
-                android:padding="6dp">
+                android:padding="5dp">
 
                 <ScrollView
                     android:layout_width="match_parent"
@@ -1126,16 +1126,16 @@
                         android:layout_height="wrap_content"
                         android:text="..."
                         android:textColor="#FFFFFF"
-                        android:textSize="11.5sp" />
+                        android:textSize="10.5sp" />
                 </ScrollView>
 
                 <Button
                     android:id="@+id/btn_copy_translation"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="26dp"
                     android:text="Copy"
                     android:textColor="#00E5FF"
-                    android:textSize="10sp"
+                    android:textSize="9.5sp"
                     android:backgroundTint="#1E293B"
                     android:layout_gravity="end"
                     android:paddingTop="0dp"

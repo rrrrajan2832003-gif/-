@@ -488,7 +488,8 @@ class SmartDotFiveFixesUpgradeTest {
             assertTrue(waWeb.settings.javaScriptEnabled)
             assertTrue(waWeb.settings.domStorageEnabled)
             assertTrue(waWeb.settings.databaseEnabled)
-            assertTrue(waWeb.settings.useWideViewPort)
+            assertFalse(waWeb.settings.useWideViewPort)
+            assertFalse(waWeb.settings.loadWithOverviewMode)
             assertEquals("https://web.whatsapp.com", Shadows.shadowOf(waWeb).lastLoadedUrl)
         } finally {
             fwm.closeAllWindows()

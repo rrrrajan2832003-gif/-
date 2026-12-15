@@ -59,9 +59,15 @@ class SmartDotTwentySixUpgradesTest {
         assertTrue(SelectionToolbarHelper.DEFAULT_ORDER.contains(SelectionToolbarHelper.ToolbarAction.TRANSLATE))
         assertTrue(ACTION_LIST.any { it.id == "google_lens" })
         assertEquals(
-            SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
+            SelectionToolbarHelper.ToolbarAction.TRANSLATE,
             SelectionToolbarHelper.DEFAULT_ORDER[1]
         )
+        assertEquals(
+            SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
+            SelectionToolbarHelper.DEFAULT_ORDER[10]
+        )
+        assertEquals(R.drawable.ic_toolbar_google_translate, SelectionToolbarHelper.ToolbarAction.TRANSLATE.iconRes)
+        assertEquals(R.drawable.ic_toolbar_translate, SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE.iconRes)
 
         val textUrl = SelectionToolbarHelper.buildGoogleTranslateTextUrl("Good morning world", "hi")
         assertTrue(textUrl.startsWith("https://translate.google.com/?sl=auto&tl=hi&text="))
@@ -205,7 +211,7 @@ class SmartDotTwentySixUpgradesTest {
                 root.findViewById<ImageButton>(R.id.btn_word_browser_preset_2),
                 root.findViewById<ImageButton>(R.id.btn_word_browser_ai_send)
             )
-            val expectedMargin = (1 * density).toInt()
+            val expectedMargin = 0
             buttons.forEach { btn ->
                 assertNotNull(btn)
                 val lp = btn.layoutParams as LinearLayout.LayoutParams
@@ -264,8 +270,12 @@ class SmartDotTwentySixUpgradesTest {
             assertNotNull(sidebarView)
             assertNotNull(sidebarParams)
             assertEquals(View.VISIBLE, sidebarView!!.visibility)
+            assertEquals(
+                android.view.Gravity.TOP or android.view.Gravity.START,
+                sidebarParams!!.gravity
+            )
             assertTrue(
-                "Sidebar bottom (${sidebarParams!!.y + sidebarParams.height}) must fit inside landscape height ($landH)",
+                "Sidebar bottom (${sidebarParams.y + sidebarParams.height}) must fit inside landscape height ($landH)",
                 sidebarParams.y >= 0 && sidebarParams.y + sidebarParams.height <= landH
             )
         } finally {

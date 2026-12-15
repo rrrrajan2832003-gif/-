@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.view.WindowManager
@@ -599,7 +600,7 @@ class ScreenTextCopyController(
     private fun translateHighlightedText(text: String, onTranslated: (String) -> Unit) {
         val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val targetLang = prefs.getString("translate_target_language", "Hindi") ?: "Hindi"
-        val preferOnline = prefs.getBoolean("translate_online_mode", false)
+        val preferOnline = prefs.getBoolean("translate_online_mode", true)
 
         serviceScope.launch {
             val resultText = try {
@@ -622,8 +623,31 @@ class ScreenTextCopyController(
     }
 
     private fun launchGoogleSearch(query: String, question: String = "") {
-        val finalQuery = SelectionToolbarHelper.combineQuestionForAiSearch(question, query)
-        SelectionToolbarHelper.launchGoogleSearch(context, finalQuery)
+        val cleanQuestion = question.trim()
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty() && cleanQuestion.isEmpty()) return
+
+        val url = SelectionToolbarHelper.buildBrowserSearchOrOpenUrl(cleanQuery, cleanQuestion)
+        val fwm = floatingWindowManagerProvider?.invoke()
+            ?: (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                ?.takeIf { Settings.canDrawOverlays(context) }
+                ?.let { FloatingWindowManager(context, it) }
+
+        if (fwm != null) {
+            val accent = runCatching { getAccentColor() }.getOrDefault(Color.parseColor("#00E5FF"))
+            FloatingMiniApps.openFloatingBrowser(
+                context = context,
+                manager = fwm,
+                accentColor = accent,
+                initialUrl = url,
+                navigateIfOpen = false,
+                preloadPromptText = cleanQuestion.ifEmpty { null },
+                stackNewInstance = true
+            )
+        } else {
+            val finalQuery = SelectionToolbarHelper.combineQuestionForAiSearch(cleanQuestion, cleanQuery)
+            SelectionToolbarHelper.launchGoogleSearch(context, finalQuery)
+        }
     }
 
     private fun shareSelectedText(text: String) {

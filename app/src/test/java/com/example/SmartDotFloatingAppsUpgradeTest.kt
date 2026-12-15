@@ -177,14 +177,15 @@ class SmartDotFloatingAppsUpgradeTest {
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val fwm = FloatingWindowManager(appContext, wm)
 
-        // 1. Floating WhatsApp defaults to Desktop Chrome UA & switches to Mobile View on ☰ toggle
+        // 1. Floating WhatsApp defaults to Mobile Responsive View (no horizontal scroll) while preserving Chrome UA & switches to Desktop View on ☰ toggle
         val waWin = FloatingMiniApps.openFloatingSocialApp(appContext, fwm, Color.GREEN, "whatsapp")!!
         val waWeb = waWin.rootView.findViewWithTag<WebView>("fw_social_webview_whatsapp")
         assertNotNull(waWeb)
         assertTrue(waWeb.settings.javaScriptEnabled)
         assertTrue(waWeb.settings.domStorageEnabled)
         assertTrue(waWeb.settings.databaseEnabled)
-        assertTrue(waWeb.settings.useWideViewPort)
+        assertFalse(waWeb.settings.useWideViewPort)
+        assertFalse(waWeb.settings.loadWithOverviewMode)
         assertTrue(CookieManager.getInstance().acceptCookie())
         assertEquals(
             FloatingMiniApps.WHATSAPP_CHROME_DESKTOP_UA,
@@ -194,8 +195,8 @@ class SmartDotFloatingAppsUpgradeTest {
         assertNotNull(waWin.rootView.findViewWithTag<TextView>("fw_btn_menu_floating_whatsapp"))
         waWin.rootView.findViewWithTag<View>("fw_social_mode_toggle_whatsapp").performClick()
         assertTrue(
-            "WhatsApp Mobile toggle must apply Mobile User-Agent",
-            waWeb.settings.userAgentString.contains("Mobile")
+            "WhatsApp Desktop toggle must enable wide viewport",
+            waWeb.settings.useWideViewPort
         )
 
         // 2. Instagram, Facebook, Telegram open cleanly inside SmartDot FloatingWindowManager

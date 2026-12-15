@@ -1114,7 +1114,7 @@ object FloatingAudioRecorder {
         captureThread = null
         val sourcePcm = tempPcmFile
         tempPcmFile = null
-        val convertGain = if (isSystemSoundEnabled && !isMicEnabled) 1.25f else 1.0f
+        val convertGain = if (isSystemSoundEnabled && !isMicEnabled) AudioGainMixer.SYSTEM_GAIN_BOOST else 1.0f
 
         ioScope.launch {
             runCatching { threadToJoin?.join(2500L) }

@@ -170,6 +170,8 @@ class SmartDotTenFixesTest {
             )
         )
 
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val fwm = FloatingWindowManager(appContext, wm)
         val controller = ScreenTextCopyController(
             context = appContext,
             serviceScope = scope,
@@ -178,7 +180,8 @@ class SmartDotTenFixesTest {
             dismissActivePopup = {},
             setHostOverlaysVisible = {},
             onAccessibilityRequired = {},
-            nodeExtractor = { nodes }
+            nodeExtractor = { nodes },
+            floatingWindowManagerProvider = { fwm }
         )
 
         try {
@@ -201,15 +204,13 @@ class SmartDotTenFixesTest {
             val shadowApp = Shadows.shadowOf(appContext)
             drainStartedActivities()
             overlayRoot.findViewById<ImageButton>(R.id.btn_inline_word_search).performClick()
+            ShadowLooper.idleMainLooper()
 
-            val launchedWordSearch = shadowApp.nextStartedActivity
-            assertNotNull("Google Search intent must launch on word search tap", launchedWordSearch)
-            assertEquals(Intent.ACTION_WEB_SEARCH, launchedWordSearch!!.action)
-            assertEquals(SelectionToolbarHelper.GOOGLE_APP_PACKAGE, launchedWordSearch.`package`)
-            assertEquals(
-                "who invented Quantum Physics",
-                launchedWordSearch.getStringExtra(SearchManager.QUERY)
-            )
+            assertNull("Word Search must open inside Floating Browser, not an external Activity", shadowApp.nextStartedActivity)
+            val wordBrowserWin = fwm.getOpenWindowIds().mapNotNull { fwm.getWindow(it) }.lastOrNull()
+            assertNotNull("Floating Browser window must open for Word Search", wordBrowserWin)
+            val wordUrl = wordBrowserWin!!.rootView.findViewWithTag<EditText>("fw_browser_url_input").text.toString()
+            assertTrue("Expected Google search URL with question+text, got $wordUrl", wordUrl.contains("google.com/search?q=who+invented+Quantum+Physics"))
 
             // Re-open overlay and test Cutout Question + Search flow
             controller.start()
@@ -237,16 +238,15 @@ class SmartDotTenFixesTest {
 
             drainStartedActivities()
             overlayRoot2.findViewById<ImageButton>(R.id.btn_cutout_visual_search).performClick()
+            ShadowLooper.idleMainLooper()
 
-            val launchedCutoutSearch = shadowApp.nextStartedActivity
-            assertNotNull("Google Search intent must launch on cutout search tap", launchedCutoutSearch)
-            assertEquals(Intent.ACTION_WEB_SEARCH, launchedCutoutSearch!!.action)
-            assertEquals(SelectionToolbarHelper.GOOGLE_APP_PACKAGE, launchedCutoutSearch.`package`)
-            assertEquals(
-                "explain simply Quantum Physics",
-                launchedCutoutSearch.getStringExtra(SearchManager.QUERY)
-            )
+            assertNull("Cutout Search must stay inside Floating Browser", shadowApp.nextStartedActivity)
+            val cutoutBrowserWin = fwm.getOpenWindowIds().mapNotNull { fwm.getWindow(it) }.lastOrNull()
+            assertNotNull(cutoutBrowserWin)
+            val cutoutUrl = cutoutBrowserWin!!.rootView.findViewWithTag<EditText>("fw_browser_url_input").text.toString()
+            assertTrue("Expected Google search URL with question+text, got $cutoutUrl", cutoutUrl.contains("google.com/search?q=explain+simply+Quantum+Physics"))
         } finally {
+            fwm.closeAllWindows()
             controller.release()
             scope.cancel()
         }

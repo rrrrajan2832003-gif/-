@@ -211,12 +211,26 @@ class FloatingService : Service() {
     private var isPrimaryClipListenerRegistered = false
     private val primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (::clipboardManager.isInitialized) {
-            ClipboardSyncHelper.captureIfNew(
+            val captured = ClipboardSyncHelper.captureIfNew(
                 context = this,
                 clipboardManager = clipboardManager,
                 scope = serviceScope,
-                requireTimestampChange = false
+                requireTimestampChange = false,
+                bypassTimestampDedupe = true
             )
+            if (!captured) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (::clipboardManager.isInitialized) {
+                        ClipboardSyncHelper.captureIfNew(
+                            context = this,
+                            clipboardManager = clipboardManager,
+                            scope = serviceScope,
+                            requireTimestampChange = false,
+                            bypassTimestampDedupe = true
+                        )
+                    }
+                }, 140L)
+            }
         }
     }
 
@@ -501,7 +515,7 @@ class FloatingService : Service() {
         cachedIconPackStyle = prefs.getString("icon_pack", PanelIconStyleHelper.DEFAULT_STYLE)
             ?: PanelIconStyleHelper.DEFAULT_STYLE
         cachedApplyCustomAccentColor = PanelIconStyleHelper.isApplyCustomAccentColorEnabled(prefs)
-        cachedSidebarEdge = prefs.getString("sidebar_edge", "Right") ?: "Right"
+        cachedSidebarEdge = resolveEffectiveSidebarEdge(resources.configuration.orientation)
         cachedDotPositionLocked = prefs.getBoolean("dot_position_locked", false)
         cachedDotSwipeThresholdDp = prefs.getInt("sidebar_sensitivity", 25).coerceAtLeast(22)
         cachedGridRows = prefs.getInt("menu_grid_rows", 3).coerceAtLeast(1)
@@ -1037,6 +1051,14 @@ class FloatingService : Service() {
         if (isShieldHidden) return
         isPopupAlignedToEdge = alignToEdge
         Log.i("FloatingService", "Popup opened.")
+        if (::clipboardManager.isInitialized) {
+            ClipboardSyncHelper.captureIfNew(
+                context = this,
+                clipboardManager = clipboardManager,
+                scope = serviceScope,
+                requireTimestampChange = true
+            )
+        }
 
         hideFloatingMenu()
         popupSessionJob = Job(serviceScope.coroutineContext[Job])
@@ -1117,7 +1139,7 @@ class FloatingService : Service() {
             var posY = 0
 
             if (alignToEdge) {
-                val sidebarEdge = cachedSidebarEdge
+                val sidebarEdge = resolveEffectiveSidebarEdge(resources.configuration.orientation)
                 posX = if (sidebarEdge == "Left") {
                     (4 * currentDensity).toInt()
                 } else {
@@ -3564,7 +3586,7 @@ class FloatingService : Service() {
                 showAccessibilityDialog()
             },
             getSavedOnlineMode = {
-                prefs.getBoolean("translate_online_mode", false)
+                prefs.getBoolean("translate_online_mode", true)
             },
             saveOnlineMode = { useOnline ->
                 prefs.edit().putBoolean("translate_online_mode", useOnline).apply()
@@ -4020,13 +4042,13 @@ class FloatingService : Service() {
         val tvOutput = popupView.findViewById<TextView>(R.id.tv_translate_output)
         val btnCopy = popupView.findViewById<Button>(R.id.btn_copy_translation)
 
-        etInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        tvOutput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        btnCopy.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        etInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        tvOutput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        btnCopy.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
 
         btnTranslateScreen?.apply {
             backgroundTintList = null
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 setColor(accentColor)
@@ -4035,7 +4057,7 @@ class FloatingService : Service() {
         }
 
         btnRun.backgroundTintList = null
-        btnRun.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        btnRun.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
         btnRun.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(accentColor)
@@ -4045,15 +4067,15 @@ class FloatingService : Service() {
         val spinnerAdapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, translateLanguages) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val tv = super.getView(position, convertView, parent) as TextView
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 tv.setTextColor(Color.WHITE)
-                tv.setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
+                tv.setPadding((6 * density).toInt(), (3 * density).toInt(), (6 * density).toInt(), (3 * density).toInt())
                 return tv
             }
 
             override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val tv = super.getDropDownView(position, convertView, parent) as TextView
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 return tv
             }
         }
@@ -4071,7 +4093,10 @@ class FloatingService : Service() {
 
         btnTranslateScreen?.setOnClickListener {
             val selection = spTarget.selectedItem?.toString() ?: "Hindi"
-            prefs.edit().putString("translate_target_language", selection).apply()
+            prefs.edit()
+                .putString("translate_target_language", selection)
+                .putBoolean("translate_online_mode", true)
+                .apply()
             startScreenTranslate(selection)
         }
 
@@ -4083,7 +4108,6 @@ class FloatingService : Service() {
             }
 
             val selection = spTarget.selectedItem?.toString() ?: "Hindi"
-            val preferOnline = prefs.getBoolean("translate_online_mode", true)
             tvOutput.text = "Translating..."
             serviceScope.launch {
                 try {
@@ -4091,7 +4115,7 @@ class FloatingService : Service() {
                     val translated = helper.translateSingleText(
                         text = text,
                         targetLanguageName = selection,
-                        preferOnline = preferOnline,
+                        preferOnline = true,
                         onModelDownloading = {
                             Handler(Looper.getMainLooper()).post {
                                 Toast.makeText(
@@ -4454,7 +4478,7 @@ class FloatingService : Service() {
             shakeDetector?.let { manager.unregisterListener(it) }
             isShakeListenerRegistered = false
         }
-        val sensitivity = prefs.getFloat(PREF_SHAKE_SENSITIVITY, 28f).coerceIn(12f, 45f)
+        val sensitivity = prefs.getFloat(PREF_SHAKE_SENSITIVITY, 36f).coerceIn(12f, 45f)
         val detector = shakeDetector ?: createShakeDetector(sensitivity).also { shakeDetector = it }
         detector.setThreshold(sensitivity)
         val accelerometer = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
@@ -4476,7 +4500,7 @@ class FloatingService : Service() {
             SmartDotAccessibilityService.instance?.syncShakeTorchListener()
             return
         }
-        val sensitivity = prefs.getFloat(PREF_SHAKE_SENSITIVITY, 28f).coerceIn(12f, 45f)
+        val sensitivity = prefs.getFloat(PREF_SHAKE_SENSITIVITY, 36f).coerceIn(12f, 45f)
         val enabled = prefs.getBoolean(PREF_SHAKE_TORCH_ENABLED, false)
         if (enabled) {
             acquireShakeWakeLock()
@@ -5216,11 +5240,22 @@ class FloatingService : Service() {
         return ((yPercent.coerceIn(0, 100) / 100f) * maxSafeSidebarY).roundToInt().coerceIn(0, maxSafeSidebarY)
     }
 
+    private fun resolveEffectiveSidebarEdge(
+        expectedOrientation: Int = resources.configuration.orientation
+    ): String {
+        return if (expectedOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+            "Left"
+        } else {
+            prefs.getString("sidebar_edge", "Right") ?: "Right"
+        }
+    }
+
     private fun setupSidebarWidget(
         expectedOrientation: Int = resources.configuration.orientation
     ) {
         val sidebarEnabled = prefs.getBoolean("sidebar_enabled", true)
-        val sidebarEdge = prefs.getString("sidebar_edge", "Right") ?: "Right"
+        val sidebarEdge = resolveEffectiveSidebarEdge(expectedOrientation)
+        cachedSidebarEdge = sidebarEdge
         val accentColorHex = prefs.getString("dot_color", "#00E5FF") ?: "#00E5FF"
         val activeColor = try {
             Color.parseColor(accentColorHex)

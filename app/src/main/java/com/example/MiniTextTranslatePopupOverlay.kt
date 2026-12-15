@@ -104,6 +104,8 @@ class MiniTextTranslatePopupOverlay(
             }
         }
 
+        val maxTextW = (maxCardW - (92 * density).toInt()).coerceAtLeast((130 * density).toInt())
+
         val popupWrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -112,14 +114,14 @@ class MiniTextTranslatePopupOverlay(
         }
 
         val wrapperLp = FrameLayout.LayoutParams(
-            maxCardW,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         )
 
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
+            gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
             elevation = 14f * density
@@ -130,13 +132,13 @@ class MiniTextTranslatePopupOverlay(
                 setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
             }
             setPadding(
-                (14 * density).toInt(),
                 (12 * density).toInt(),
-                (10 * density).toInt(),
-                (12 * density).toInt()
+                (8 * density).toInt(),
+                (8 * density).toInt(),
+                (8 * density).toInt()
             )
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
@@ -145,26 +147,56 @@ class MiniTextTranslatePopupOverlay(
             id = R.id.tv_mini_translate_result
             tag = "mini_translate_text"
             text = context.getString(R.string.screen_translate_translating)
-            textSize = 14.5f
+            textSize = 14f
             setTextColor(Color.parseColor("#F8FAFC"))
             setLineSpacing(2f * density, 1.15f)
-            minHeight = (36 * density).toInt()
+            minWidth = (36 * density).toInt()
+            maxWidth = maxTextW
+            minHeight = (30 * density).toInt()
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            maxLines = 8
+            maxLines = 10
             isVerticalScrollBarEnabled = true
             movementMethod = ScrollingMovementMethod()
             layoutParams = LinearLayout.LayoutParams(
-                0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 marginEnd = (8 * density).toInt()
             }
         }
         resultTextView = tvTranslated
 
-        val closeVisualPx = (34 * density).toInt()
-        val closePadPx = (9 * density).toInt()
+        val actionSizePx = (30 * density).toInt()
+        val copyPadPx = (7 * density).toInt()
+        val btnCopy = ImageButton(context).apply {
+            id = R.id.btn_mini_translate_copy
+            tag = "mini_translate_copy"
+            setImageResource(R.drawable.ic_ocr_copy)
+            setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Copy"
+            TooltipCompat.setTooltipText(this, "Copy")
+            isClickable = true
+            isFocusable = true
+            setPadding(copyPadPx, copyPadPx, copyPadPx, copyPadPx)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(actionSizePx, actionSizePx).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener {
+                val textToCopy = currentTranslatedText.trim()
+                if (textToCopy.isNotEmpty()) {
+                    copyAndSave(textToCopy, serviceScope)
+                    Toast.makeText(context, context.getString(R.string.screen_copy_copied), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        val closePadPx = (8 * density).toInt()
         val btnClose = ImageButton(context).apply {
             id = R.id.btn_mini_translate_close
             tag = "mini_translate_close"
@@ -180,8 +212,8 @@ class MiniTextTranslatePopupOverlay(
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#334155"))
             }
-            layoutParams = LinearLayout.LayoutParams(closeVisualPx, closeVisualPx).apply {
-                gravity = Gravity.TOP or Gravity.END
+            layoutParams = LinearLayout.LayoutParams(actionSizePx, actionSizePx).apply {
+                gravity = Gravity.CENTER_VERTICAL
             }
             setOnClickListener {
                 dismiss()
@@ -190,6 +222,7 @@ class MiniTextTranslatePopupOverlay(
         }
 
         card.addView(tvTranslated)
+        card.addView(btnCopy)
         card.addView(btnClose)
         card.post {
             val minTouchPx = (48 * density).toInt()
@@ -200,40 +233,7 @@ class MiniTextTranslatePopupOverlay(
             card.touchDelegate = TouchDelegate(hitRect, btnClose)
         }
 
-        val copyBtnSizePx = (48 * density).toInt()
-        val copyPadPx = (13 * density).toInt()
-        val btnCopy = ImageButton(context).apply {
-            id = R.id.btn_mini_translate_copy
-            tag = "mini_translate_copy"
-            setImageResource(R.drawable.ic_ocr_copy)
-            setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            contentDescription = "Copy"
-            TooltipCompat.setTooltipText(this, "Copy")
-            isClickable = true
-            isFocusable = true
-            elevation = 12f * density
-            setPadding(copyPadPx, copyPadPx, copyPadPx, copyPadPx)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E293B"))
-                setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
-            }
-            layoutParams = LinearLayout.LayoutParams(copyBtnSizePx, copyBtnSizePx).apply {
-                topMargin = (12 * density).toInt()
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-            setOnClickListener {
-                val textToCopy = currentTranslatedText.trim()
-                if (textToCopy.isNotEmpty()) {
-                    copyAndSave(textToCopy, serviceScope)
-                    Toast.makeText(context, context.getString(R.string.screen_copy_copied), Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
         popupWrapper.addView(card)
-        popupWrapper.addView(btnCopy)
         scrim.addView(popupWrapper, wrapperLp)
 
         var downRawX = 0f

@@ -147,7 +147,7 @@ class ImageRegionTranslateOverlay(
         }
 
         val wrapperLp = FrameLayout.LayoutParams(
-            maxCardW,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         )
@@ -159,54 +159,67 @@ class ImageRegionTranslateOverlay(
             elevation = 14f * density
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 18f * density
+                cornerRadius = 16f * density
                 setColor(Color.parseColor("#0F172A"))
                 setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
             }
             setPadding(
-                (10 * density).toInt(),
                 (8 * density).toInt(),
-                (10 * density).toInt(),
-                (10 * density).toInt()
+                (6 * density).toInt(),
+                (8 * density).toInt(),
+                (8 * density).toInt()
             )
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        // Header Bar inside card: Lang badge + Close (X) only
+        // Compact header strip: hidden badge placeholder + inline Copy & Close (X) controls
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = (8 * density).toInt()
+                bottomMargin = (4 * density).toInt()
             }
         }
 
         val badge = TextView(context).apply {
             tag = "region_translate_lang_badge"
             text = context.getString(R.string.screen_translate_translating)
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(accentColor)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
-                setColor(Color.argb(38, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-                setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(90, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-            }
-            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+            visibility = View.GONE
         }
         langBadgeView = badge
 
         val spacer = View(context).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+
+        val inlineBtnPx = (30 * density).toInt()
+        val btnCopyAll = ImageButton(context).apply {
+            id = R.id.btn_region_translate_copy
+            tag = "region_translate_copy_all"
+            setImageResource(R.drawable.ic_ocr_copy)
+            setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Copy all translated text"
+            TooltipCompat.setTooltipText(this, "Copy")
+            isClickable = true
+            isFocusable = true
+            setPadding((7 * density).toInt(), (7 * density).toInt(), (7 * density).toInt(), (7 * density).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(inlineBtnPx, inlineBtnPx).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener {
+                copyAllTranslatedText(serviceScope)
+            }
         }
 
         val btnClose = ImageButton(context).apply {
@@ -219,12 +232,12 @@ class ImageRegionTranslateOverlay(
             TooltipCompat.setTooltipText(this, "Close")
             isClickable = true
             isFocusable = true
-            setPadding((11 * density).toInt(), (11 * density).toInt(), (11 * density).toInt(), (11 * density).toInt())
+            setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#334155"))
             }
-            layoutParams = LinearLayout.LayoutParams((40 * density).toInt(), (40 * density).toInt())
+            layoutParams = LinearLayout.LayoutParams(inlineBtnPx, inlineBtnPx)
             setOnClickListener {
                 dismiss()
                 onDismiss?.invoke()
@@ -233,25 +246,22 @@ class ImageRegionTranslateOverlay(
 
         header.addView(badge)
         header.addView(spacer)
+        header.addView(btnCopyAll)
         header.addView(btnClose)
 
         val previewFrame = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
-                setColor(Color.parseColor("#020617"))
-            }
-            clipToOutline = true
+            background = null
+            clipToOutline = false
         }
 
         val previewCanvas = ImageRegionTranslatedCanvasView(
             context = context,
             bitmap = bitmapCopy,
-            maxCanvasWidthPx = maxCardW - (20 * density).toInt(),
+            maxCanvasWidthPx = maxCardW - (16 * density).toInt(),
             maxCanvasHeightPx = (screenH * 0.56f).toInt().coerceAtLeast((220 * density).toInt()),
             onLineTapped = { lineText ->
                 copyTextAndRecord(lineText)
@@ -289,37 +299,7 @@ class ImageRegionTranslateOverlay(
         card.addView(header)
         card.addView(previewFrame)
 
-        // Standalone floating circular Copy button placed cleanly outside the bottom edge of the box
-        val copyBtnSizePx = (48 * density).toInt()
-        val copyPadPx = (13 * density).toInt()
-        val btnCopyAll = ImageButton(context).apply {
-            id = R.id.btn_region_translate_copy
-            tag = "region_translate_copy_all"
-            setImageResource(R.drawable.ic_ocr_copy)
-            setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            contentDescription = "Copy all translated text"
-            TooltipCompat.setTooltipText(this, "Copy")
-            isClickable = true
-            isFocusable = true
-            elevation = 12f * density
-            setPadding(copyPadPx, copyPadPx, copyPadPx, copyPadPx)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E293B"))
-                setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
-            }
-            layoutParams = LinearLayout.LayoutParams(copyBtnSizePx, copyBtnSizePx).apply {
-                topMargin = (12 * density).toInt()
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-            setOnClickListener {
-                copyAllTranslatedText(serviceScope)
-            }
-        }
-
         popupWrapper.addView(card)
-        popupWrapper.addView(btnCopyAll)
         scrim.addView(popupWrapper, wrapperLp)
 
         // Allow dragging the floating box + attached external Copy button around by its header row
@@ -586,13 +566,13 @@ internal class ImageRegionTranslatedCanvasView(
 
         val maxW = availW.coerceAtMost(maxCanvasWidthPx).coerceAtLeast(100)
         val aspect = bmp.width.toFloat() / bmp.height.toFloat()
-        var targetW = maxW
+        var targetW = bmp.width.coerceIn((120 * density).toInt().coerceAtMost(maxW), maxW)
         var targetH = (targetW / aspect).roundToInt()
         if (targetH > maxCanvasHeightPx) {
             targetH = maxCanvasHeightPx
-            targetW = (targetH * aspect).roundToInt().coerceIn((120 * density).toInt(), maxW)
+            targetW = (targetH * aspect).roundToInt().coerceIn((100 * density).toInt().coerceAtMost(maxW), maxW)
         }
-        val minH = (100 * density).toInt().coerceAtMost(maxCanvasHeightPx)
+        val minH = (64 * density).toInt().coerceAtMost(maxCanvasHeightPx)
         setMeasuredDimension(targetW, targetH.coerceAtLeast(minH))
     }
 

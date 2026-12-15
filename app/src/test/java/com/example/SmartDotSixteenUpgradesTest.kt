@@ -234,8 +234,10 @@ class SmartDotSixteenUpgradesTest {
             assertEquals(View.VISIBLE, composeBox.visibility)
 
             val etNote = win.rootView.findViewWithTag<EditText>("fw_notes_input")
-            assertTrue(etNote.isTextSelectable)
+            assertTrue(etNote.isFocusable)
+            assertTrue(etNote.isFocusableInTouchMode)
             assertTrue(etNote.isLongClickable)
+            assertNotNull(etNote.movementMethod)
 
             // ensureInputFocusFlags guarantees FLAG_NOT_TOUCH_MODAL is set and FLAG_NOT_FOCUSABLE / FLAG_ALT_FOCUSABLE_IM cleared
             win.layoutParams.flags = win.layoutParams.flags or

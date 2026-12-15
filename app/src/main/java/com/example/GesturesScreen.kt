@@ -170,11 +170,6 @@ fun GesturesScreen(
                         }
                     }
                 }
-                Text(
-                    text = "Tap, Hold, 5 Swipes, 5 Swipe+Hold, 8 L-Shape/U-Turn (No Rightward)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8)
-                )
             }
         }
 
@@ -200,23 +195,13 @@ fun GesturesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Lock Position for Swipes",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF8FAFC)
-                    )
-                    Text(
-                        text = if (lockPosition) {
-                            "Locked ON — swiping Dot or Sidebar strictly fires gestures."
-                        } else {
-                            "Locked OFF — turn ON to anchor Dot & Sidebar while swiping."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF94A3B8)
-                    )
-                }
+                Text(
+                    text = "Lock Position for Swipes",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF8FAFC),
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Switch(
                     checked = lockPosition,
                     onCheckedChange = { checked ->
@@ -253,19 +238,13 @@ fun GesturesScreen(
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "22 Edge Gestures",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFF8FAFC)
-                        )
-                        Text(
-                            text = "25–35px zone • >=80px Step 1 • >70° L-Turn • <=900ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF94A3B8)
-                        )
-                    }
+                    Text(
+                        text = "22 Edge Gestures",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF8FAFC),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                 Spacer(modifier = Modifier.height(8.dp))
 

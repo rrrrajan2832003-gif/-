@@ -521,7 +521,7 @@ class SmartDotTwentyUpgradesTest {
         val prefs = appContext.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val expectedOrder = listOf(
             ToolbarAction.SHARE,
-            ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
+            ToolbarAction.TRANSLATE,
             ToolbarAction.FLOATING_BROWSER,
             ToolbarAction.CHATGPT,
             ToolbarAction.SEARCH,
@@ -530,7 +530,7 @@ class SmartDotTwentyUpgradesTest {
             ToolbarAction.FULL_SCREEN_TRANSLATE,
             ToolbarAction.SPEAK,
             ToolbarAction.GOOGLE_AI_MODE,
-            ToolbarAction.TRANSLATE,
+            ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
             ToolbarAction.COPY
         )
         assertEquals(expectedOrder, SelectionToolbarHelper.DEFAULT_ORDER)

@@ -443,6 +443,9 @@ class SmartDotUpgradeFeaturesTest {
         var savedPrefix: String? = null
         var savedWidth = 0
 
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val fwm = FloatingWindowManager(appContext, wm)
+
         val controller = ScreenTextCopyController(
             context = appContext,
             serviceScope = scope,
@@ -460,7 +463,8 @@ class SmartDotUpgradeFeaturesTest {
                 savedPrefix = prefix
                 savedWidth = bmp.width
                 Uri.parse("content://media/external/images/media/99")
-            }
+            },
+            floatingWindowManagerProvider = { fwm }
         )
 
         controller.start()
@@ -518,30 +522,17 @@ class SmartDotUpgradeFeaturesTest {
         assertEquals("SmartDot_Screen", savedPrefix)
         assertEquals(1080, savedWidth)
 
-        // 4) Search opens Google App directly via ACTION_WEB_SEARCH (or Google Search URL fallback when absent)
-        val shadowPm = Shadows.shadowOf(appContext.packageManager)
-        val googleResolveInfo = ResolveInfo().apply {
-            activityInfo = ActivityInfo().apply {
-                packageName = SelectionToolbarHelper.GOOGLE_APP_PACKAGE
-                name = "com.google.android.googlequicksearchbox.SearchActivity"
-                applicationInfo = ApplicationInfo().apply {
-                    packageName = SelectionToolbarHelper.GOOGLE_APP_PACKAGE
-                }
-            }
-        }
-        shadowPm.addResolveInfoForIntent(
-            Intent(Intent.ACTION_WEB_SEARCH).setPackage(SelectionToolbarHelper.GOOGLE_APP_PACKAGE),
-            googleResolveInfo
-        )
+        // 4) Search opens inside Floating Browser (no external Google App / Activity launch)
         btnSearch.performClick()
         ShadowLooper.idleMainLooper()
-        val searchIntent = Shadows.shadowOf(appContext).nextStartedActivity
-        assertNotNull("Search button should launch Google App search intent", searchIntent)
-        assertEquals(Intent.ACTION_WEB_SEARCH, searchIntent.action)
-        assertEquals(SelectionToolbarHelper.GOOGLE_APP_PACKAGE, searchIntent.`package`)
-        assertEquals("Quantum", searchIntent.getStringExtra(SearchManager.QUERY))
+        assertNull("Search button must stay inside Floating Browser", Shadows.shadowOf(appContext).nextStartedActivity)
+        val browserWin = fwm.getOpenWindowIds().mapNotNull { fwm.getWindow(it) }.lastOrNull()
+        assertNotNull("Floating Browser window must open for Search", browserWin)
+        val loadedUrl = browserWin!!.rootView.findViewWithTag<TextView>("fw_browser_url_input").text.toString()
+        assertTrue("Expected Google search URL for Quantum, got $loadedUrl", loadedUrl.contains("google.com/search?q=Quantum"))
         assertFalse(controller.isOverlayShowing())
 
+        fwm.closeAllWindows()
         controller.release()
         scope.cancel()
     }

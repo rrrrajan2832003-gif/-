@@ -51,9 +51,19 @@ class SmartDotAccessibilityService : AccessibilityService() {
 
     private var clipboardManager: ClipboardManager? = null
     private var isPrimaryClipListenerRegistered = false
+    private val clipboardHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var lastClipboardEventPollMs: Long = 0L
     private val primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (!isUserPaused) {
-            syncGlobalClipboard(requireTimestampChange = false)
+            val captured = syncGlobalClipboard(requireTimestampChange = false, bypassTimestampDedupe = true)
+            if (!captured) {
+                clipboardHandler.postDelayed({
+                    if (!isUserPaused) {
+                        syncGlobalClipboard(requireTimestampChange = false, bypassTimestampDedupe = true)
+                    }
+                }, 140L)
+            }
         }
     }
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -121,6 +131,7 @@ class SmartDotAccessibilityService : AccessibilityService() {
         clipboardManager = runCatching {
             getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         }.getOrNull()
+        ClipboardSyncHelper.markStartupWindow()
         registerPrimaryClipListenerIfNeeded()
         setupBackgroundShakeAndNotifications()
         onAccessibilityConnectionChangedListener?.invoke(true)
@@ -277,7 +288,7 @@ class SmartDotAccessibilityService : AccessibilityService() {
             shakeDetector?.let { manager.unregisterListener(it) }
             isShakeListenerRegistered = false
         }
-        val sensitivity = p.getFloat(FloatingService.PREF_SHAKE_SENSITIVITY, 28f).coerceIn(12f, 45f)
+        val sensitivity = p.getFloat(FloatingService.PREF_SHAKE_SENSITIVITY, 36f).coerceIn(12f, 45f)
         val detector = shakeDetector ?: createShakeDetector(sensitivity).also { shakeDetector = it }
         detector.setThreshold(sensitivity)
         val accelerometer = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
@@ -291,7 +302,7 @@ class SmartDotAccessibilityService : AccessibilityService() {
         val manager = sensorManager ?: (getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.also {
             sensorManager = it
         } ?: return
-        val sensitivity = p.getFloat(FloatingService.PREF_SHAKE_SENSITIVITY, 28f).coerceIn(12f, 45f)
+        val sensitivity = p.getFloat(FloatingService.PREF_SHAKE_SENSITIVITY, 36f).coerceIn(12f, 45f)
         val enabled = p.getBoolean(FloatingService.PREF_SHAKE_TORCH_ENABLED, false)
         if (enabled) {
             acquireShakeWakeLock()
@@ -330,15 +341,19 @@ class SmartDotAccessibilityService : AccessibilityService() {
         shakeWakeLock = null
     }
 
-    internal fun syncGlobalClipboard(requireTimestampChange: Boolean = true) {
+    internal fun syncGlobalClipboard(
+        requireTimestampChange: Boolean = true,
+        bypassTimestampDedupe: Boolean = false
+    ): Boolean {
         val cm = clipboardManager ?: runCatching {
             getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         }.getOrNull()?.also { clipboardManager = it }
-        ClipboardSyncHelper.captureIfNew(
+        return ClipboardSyncHelper.captureIfNew(
             context = this,
             clipboardManager = cm,
             scope = serviceScope,
-            requireTimestampChange = requireTimestampChange
+            requireTimestampChange = requireTimestampChange,
+            bypassTimestampDedupe = bypassTimestampDedupe
         )
     }
 
@@ -347,17 +362,58 @@ class SmartDotAccessibilityService : AccessibilityService() {
             return
         }
         val eventType = event?.eventType ?: return
-        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        ) {
-            val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
-            if (isSystemUiPackage(eventPkg)) {
-                onSystemUiOverlayEventListener?.invoke()
-                return
+        val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
+
+        when (eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                if (isSystemUiPackage(eventPkg)) {
+                    onSystemUiOverlayEventListener?.invoke()
+                } else {
+                    val pkg = eventPkg ?: getActiveForegroundPackageName(packageName)
+                    updateBankingShieldForPackage(pkg)
+                }
+                pollExternalClipboardIfTimestampAdvanced()
             }
-            val pkg = eventPkg ?: getActiveForegroundPackageName(packageName)
-            updateBankingShieldForPackage(pkg)
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
+                val joinedText = event.text?.joinToString(" ")?.lowercase().orEmpty()
+                if (joinedText.contains("copied") || joinedText.contains("clipboard")) {
+                    if (!syncGlobalClipboard(requireTimestampChange = false, bypassTimestampDedupe = true)) {
+                        clipboardHandler.postDelayed({
+                            if (!isUserPaused) {
+                                syncGlobalClipboard(requireTimestampChange = false, bypassTimestampDedupe = true)
+                            }
+                        }, 140L)
+                    }
+                }
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_CONTEXT_CLICKED -> {
+                val clickedDesc = buildString {
+                    event.contentDescription?.let { append(it).append(' ') }
+                    event.text?.forEach { append(it).append(' ') }
+                }.lowercase()
+                if (clickedDesc.contains("copy")) {
+                    clipboardHandler.postDelayed({
+                        if (!isUserPaused) {
+                            syncGlobalClipboard(requireTimestampChange = false, bypassTimestampDedupe = true)
+                        }
+                    }, 120L)
+                } else {
+                    pollExternalClipboardIfTimestampAdvanced()
+                }
+            }
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                pollExternalClipboardIfTimestampAdvanced()
+            }
         }
+    }
+
+    private fun pollExternalClipboardIfTimestampAdvanced() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastClipboardEventPollMs < 250L) return
+        lastClipboardEventPollMs = now
+        syncGlobalClipboard(requireTimestampChange = true)
     }
 
     internal fun updateBankingShieldForPackage(pkg: String?) {
@@ -404,6 +460,7 @@ class SmartDotAccessibilityService : AccessibilityService() {
             isShakeListenerRegistered = false
         }
         releaseShakeWakeLock()
+        clipboardHandler.removeCallbacksAndMessages(null)
         if (isPrimaryClipListenerRegistered) {
             runCatching { clipboardManager?.removePrimaryClipChangedListener(primaryClipChangedListener) }
             isPrimaryClipListenerRegistered = false

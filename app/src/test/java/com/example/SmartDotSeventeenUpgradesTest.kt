@@ -306,15 +306,15 @@ class SmartDotSeventeenUpgradesTest {
             val waWin = FloatingMiniApps.openFloatingSocialApp(appContext, fwm, Color.GREEN, "whatsapp")!!
             val waWeb = waWin.contentHost.findViewWithTag<WebView>("fw_social_webview_whatsapp")
             assertNotNull(waWeb)
-            assertTrue("WhatsApp must default to Desktop QR View (useWideViewPort=true)", waWeb.settings.useWideViewPort)
-            assertTrue("WhatsApp must default to Desktop QR View (loadWithOverviewMode=true)", waWeb.settings.loadWithOverviewMode)
+            assertFalse("WhatsApp must default to Mobile Responsive View (useWideViewPort=false)", waWeb.settings.useWideViewPort)
+            assertFalse("WhatsApp must default to Mobile Responsive View (loadWithOverviewMode=false)", waWeb.settings.loadWithOverviewMode)
             assertEquals(FloatingMiniApps.WHATSAPP_CHROME_DESKTOP_UA, waWeb.settings.userAgentString)
 
-            // Toggle to Mobile mode inside ☰ menu
+            // Toggle to Desktop mode inside ☰ menu
             waWin.rootView.findViewWithTag<View>("fw_social_mode_toggle_whatsapp").performClick()
-            assertFalse(waWeb.settings.useWideViewPort)
-            assertFalse(waWeb.settings.loadWithOverviewMode)
-            assertTrue(waWeb.settings.userAgentString.contains("Mobile", ignoreCase = true))
+            assertTrue(waWeb.settings.useWideViewPort)
+            assertTrue(waWeb.settings.loadWithOverviewMode)
+            assertEquals(FloatingMiniApps.WHATSAPP_CHROME_DESKTOP_UA, waWeb.settings.userAgentString)
         } finally {
             fwm.closeAllWindows()
         }

@@ -34,7 +34,7 @@ class ScreenTranslateController(
     private val dismissActivePopup: () -> Unit,
     private val setHostOverlaysVisible: (Boolean) -> Unit,
     private val onAccessibilityRequired: () -> Unit,
-    private val getSavedOnlineMode: () -> Boolean = { false },
+    private val getSavedOnlineMode: () -> Boolean = { true },
     private val saveOnlineMode: (Boolean) -> Unit = {},
     private val nodeExtractor: () -> List<SmartDotAccessibilityService.ScreenTextNode>? = DEFAULT_EXTRACTOR,
     private val translateHelperFactory: () -> ScreenTranslateHelper = { ScreenTranslateHelper() },
@@ -49,7 +49,7 @@ class ScreenTranslateController(
 
     private var isActive = false
     private var activeTargetLanguage: String = "Hindi"
-    private var activeOnlineMode: Boolean = false
+    private var activeOnlineMode: Boolean = true
     private var translationRequestToken: Long = 0L
     private var ocrRequestToken: Long = 0L
     private var lastScannedNodes: List<SmartDotAccessibilityService.ScreenTextNode> = emptyList()
@@ -141,10 +141,12 @@ class ScreenTranslateController(
             val targetH = metrics.heightPixels
 
             serviceScope.launch {
-                val ocrLineNodes = try {
-                    getOrCreateOcrHelper()
+                val ocrParagraphNodes = try {
+                    val ocr = getOrCreateOcrHelper()
                         .recognizeInMemoryBitmap(capturedBitmap, targetW, targetH)
-                        .lineNodes
+                    ocr.blockNodes.ifEmpty {
+                        ScreenOcrHelper.groupLinesIntoParagraphBlocks(ocr.lineNodes)
+                    }.ifEmpty { ocr.lineNodes }
                 } catch (e: Exception) {
                     Log.w(TAG, "ML Kit OCR for translation failed; falling back to accessibility nodes", e)
                     emptyList()
@@ -158,8 +160,8 @@ class ScreenTranslateController(
 
                 withContext(Dispatchers.Main.immediate) {
                     if (!isActive || requestId != ocrRequestToken) return@withContext
-                    if (ocrLineNodes.isNotEmpty()) {
-                        presentTranslateNodes(ocrLineNodes)
+                    if (ocrParagraphNodes.isNotEmpty()) {
+                        presentTranslateNodes(ocrParagraphNodes)
                     } else {
                         fallbackToAccessibilityNodes()
                     }
@@ -183,7 +185,12 @@ class ScreenTranslateController(
         }
 
         val visibleTextNodes = nodes.filter { it.hasVisibleText }.ifEmpty { nodes }
-        presentTranslateNodes(visibleTextNodes)
+        val groupedNodes = if (activeOnlineMode) {
+            ScreenOcrHelper.groupLinesIntoParagraphBlocks(visibleTextNodes).ifEmpty { visibleTextNodes }
+        } else {
+            visibleTextNodes
+        }
+        presentTranslateNodes(groupedNodes)
     }
 
     private fun presentTranslateNodes(visibleTextNodes: List<SmartDotAccessibilityService.ScreenTextNode>) {

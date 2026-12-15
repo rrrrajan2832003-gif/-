@@ -475,7 +475,7 @@ fun SmartDotScreen(
 
     // Smart Hardware, Shake-to-Torch & Persistence state
     var shakeTorchEnabled by remember { mutableStateOf(prefs.getBoolean(FloatingService.PREF_SHAKE_TORCH_ENABLED, false)) }
-    var shakeSensitivity by remember { mutableStateOf(prefs.getFloat(FloatingService.PREF_SHAKE_SENSITIVITY, 28f).coerceIn(12f, 45f)) }
+    var shakeSensitivity by remember { mutableStateOf(prefs.getFloat(FloatingService.PREF_SHAKE_SENSITIVITY, 36f).coerceIn(12f, 45f)) }
     var shakeActionId by remember { mutableStateOf(ScreenOffGestureHelper.getShakeAction(prefs)) }
     var shakeActionExpanded by remember { mutableStateOf(false) }
     var shakeScreenOffEnabled by remember { mutableStateOf(ScreenOffGestureHelper.isShakeScreenOffEnabled(prefs)) }
@@ -1144,12 +1144,6 @@ fun SmartDotScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFF8FAFC),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                Text(
-                    text = "Applies simultaneously to Floating Shortcuts Panel and Screen Text Copy Toolbar icons.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8),
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
 
@@ -1696,7 +1690,7 @@ fun SmartDotScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Hide Shortcut Labels",
+                        text = "Hide Shortcuts Name",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFF8FAFC),
@@ -2423,23 +2417,15 @@ fun SmartDotScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
+                            Text(
+                                text = "Show Circle Around Toolbar Icons",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF8FAFC),
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 12.dp)
-                            ) {
-                                Text(
-                                    text = "Show Circle Around Toolbar Icons",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFF8FAFC)
-                                )
-                                Text(
-                                    text = "Hide circular rings to show only bare icons in Screen Text Copy Toolbar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF94A3B8)
-                                )
-                            }
+                            )
                             Switch(
                                 checked = showToolbarIconCircles,
                                 onCheckedChange = { checked ->
@@ -2469,23 +2455,15 @@ fun SmartDotScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
+                                Text(
+                                    text = "Copy Toolbar Icon Size",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF8FAFC),
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(end = 12.dp)
-                                ) {
-                                    Text(
-                                        text = "Copy Toolbar Icon Size",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF8FAFC)
-                                    )
-                                    Text(
-                                        text = "Resize action icons inside Screen Text Copy Toolbar (16dp – 32dp)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF94A3B8)
-                                    )
-                                }
+                                )
                                 Text(
                                     text = "${toolbarIconSizeDp.roundToInt()}dp",
                                     style = MaterialTheme.typography.bodyMedium,
@@ -2561,7 +2539,7 @@ fun SmartDotScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 SelectionToolbarHelper.PresetIconOption.entries.forEach { option ->

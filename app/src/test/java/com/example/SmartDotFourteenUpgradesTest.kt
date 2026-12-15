@@ -524,8 +524,8 @@ class SmartDotFourteenUpgradesTest {
             val waWin = FloatingMiniApps.openFloatingSocialApp(appContext, fwm, Color.GREEN, "whatsapp")!!
             val waWeb = waWin.contentHost.findViewWithTag<WebView>("fw_social_webview_whatsapp")
             assertEquals(FloatingMiniApps.WHATSAPP_CHROME_DESKTOP_UA, waWeb.settings.userAgentString)
-            assertTrue(waWeb.settings.useWideViewPort)
-            assertTrue(waWeb.settings.loadWithOverviewMode)
+            assertFalse(waWeb.settings.useWideViewPort)
+            assertFalse(waWeb.settings.loadWithOverviewMode)
             assertTrue(waWeb.settings.supportZoom())
             assertTrue(waWeb.settings.builtInZoomControls)
             assertFalse(waWeb.settings.displayZoomControls)
@@ -533,8 +533,8 @@ class SmartDotFourteenUpgradesTest {
             val modeToggle = waWin.rootView.findViewWithTag<View>("fw_social_mode_toggle_whatsapp")
             assertNotNull(modeToggle)
             modeToggle.performClick()
-            assertFalse(waWeb.settings.useWideViewPort)
-            assertFalse(waWeb.settings.loadWithOverviewMode)
+            assertTrue(waWeb.settings.useWideViewPort)
+            assertTrue(waWeb.settings.loadWithOverviewMode)
         } finally {
             fwm.closeAllWindows()
         }

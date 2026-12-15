@@ -143,8 +143,8 @@ class SmartDotNineteenUpgradesTest {
         val prefs = composeRule.activity.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val reordered = SelectionToolbarHelper.getToolbarOrder(prefs)
         assertTrue(
-            "Dragging share handle down must move SHARE below FLOATING_GOOGLE_TRANSLATE (order=$reordered)",
-            reordered.indexOf(ToolbarAction.SHARE) > reordered.indexOf(ToolbarAction.FLOATING_GOOGLE_TRANSLATE)
+            "Dragging share handle down must move SHARE below TRANSLATE (order=$reordered)",
+            reordered.indexOf(ToolbarAction.SHARE) > reordered.indexOf(ToolbarAction.TRANSLATE)
         )
 
         // Reset button restores default order

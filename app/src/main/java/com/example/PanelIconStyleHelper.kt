@@ -1080,7 +1080,7 @@ object PanelIconStyleHelper {
             .coerceIn(26f, 30f)
         val btnSizePx = (btnSizeDp * density).toInt()
         val btnPadPx = ((btnSizeDp * 0.14f) * density).toInt().coerceIn((3 * density).toInt(), (4.5f * density).toInt())
-        val btnMarginPx = (1 * density).toInt()
+        val btnMarginPx = 0
         utilityButtons.forEach { btn ->
             btn.scaleType = ImageView.ScaleType.FIT_CENTER
             btn.setPadding(btnPadPx, btnPadPx, btnPadPx, btnPadPx)

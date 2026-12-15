@@ -23,12 +23,23 @@ object ClipboardSyncHelper {
     @Volatile
     private var lastCapturedText: String? = null
 
+    @Volatile
+    private var minCaptureTimestampMs: Long = 0L
+
+    @Synchronized
+    fun markStartupWindow(nowMs: Long = System.currentTimeMillis()) {
+        if (minCaptureTimestampMs <= 0L) {
+            minCaptureTimestampMs = nowMs
+        }
+    }
+
     @Synchronized
     fun captureIfNew(
         context: Context,
         clipboardManager: ClipboardManager?,
         scope: CoroutineScope,
         requireTimestampChange: Boolean = false,
+        bypassTimestampDedupe: Boolean = false,
         shouldSkipEcho: ((String) -> Boolean)? = null
     ): Boolean {
         if (clipboardManager == null) return false
@@ -40,10 +51,13 @@ object ClipboardSyncHelper {
         }
 
         if (requireTimestampChange) {
-            if (clipTimestamp <= 0L || clipTimestamp == lastObservedTimestampMs) {
+            if (clipTimestamp <= 0L ||
+                clipTimestamp == lastObservedTimestampMs ||
+                (minCaptureTimestampMs > 0L && clipTimestamp <= minCaptureTimestampMs)
+            ) {
                 return false
             }
-        } else if (clipTimestamp > 0L && clipTimestamp == lastObservedTimestampMs) {
+        } else if (!bypassTimestampDedupe && clipTimestamp > 0L && clipTimestamp == lastObservedTimestampMs) {
             return false
         }
 
@@ -85,5 +99,6 @@ object ClipboardSyncHelper {
     internal fun resetForTest() {
         lastObservedTimestampMs = -1L
         lastCapturedText = null
+        minCaptureTimestampMs = 0L
     }
 }

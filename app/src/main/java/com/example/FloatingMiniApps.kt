@@ -861,15 +861,38 @@ object FloatingMiniApps {
     @Volatile
     private var isWhatsAppPrewarmLoaded: Boolean = false
 
+    internal const val WHATSAPP_MOBILE_RESPONSIVE_JS = """
+        (function() {
+            try {
+                var vp = document.querySelector('meta[name="viewport"]');
+                if (!vp) {
+                    vp = document.createElement('meta');
+                    vp.name = 'viewport';
+                    (document.head || document.documentElement).appendChild(vp);
+                }
+                vp.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+                var styleId = '__smartDotWaMobileCss';
+                if (!document.getElementById(styleId)) {
+                    var style = document.createElement('style');
+                    style.id = styleId;
+                    style.textContent = 'html, body, #app, #main, [role="application"], [data-testid="chat-list"], [data-testid="conversation-panel-wrapper"] { max-width: 100vw !important; min-width: 0 !important; overflow-x: hidden !important; box-sizing: border-box !important; } body > div, #app > div { max-width: 100vw !important; min-width: 0 !important; overflow-x: hidden !important; }';
+                    (document.head || document.documentElement).appendChild(style);
+                }
+            } catch (_) {}
+        })();
+    """
+
     @SuppressLint("SetJavaScriptEnabled")
-    internal fun configureWhatsAppWebViewSettings(webView: WebView, desktopMode: Boolean = true) {
+    internal fun configureWhatsAppWebViewSettings(webView: WebView, desktopMode: Boolean = false) {
         configureWebViewCommon(webView.context, webView, desktopMode = desktopMode)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             @Suppress("DEPRECATION")
             databaseEnabled = true
-            userAgentString = if (desktopMode) WHATSAPP_CHROME_DESKTOP_UA else MOBILE_USER_AGENT
+            // Keep Chrome desktop UA so web.whatsapp.com serves WhatsApp Web instead of the Android download page,
+            // while viewport + CSS adapt layout to mobile floating width with zero horizontal scrolling.
+            userAgentString = WHATSAPP_CHROME_DESKTOP_UA
             useWideViewPort = desktopMode
             loadWithOverviewMode = desktopMode
             setSupportZoom(true)
@@ -877,6 +900,7 @@ object FloatingMiniApps {
             displayZoomControls = false
             cacheMode = WebSettings.LOAD_DEFAULT
         }
+        webView.isHorizontalScrollBarEnabled = desktopMode
         webView.setInitialScale(if (desktopMode) 65 else 100)
     }
 
@@ -887,12 +911,13 @@ object FloatingMiniApps {
             isWhatsAppPrewarmLoaded = false
             val wv = KeepAliveWebView(appCtx).apply {
                 tag = "fw_social_webview_whatsapp"
-                configureWhatsAppWebViewSettings(this, desktopMode = true)
+                configureWhatsAppWebViewSettings(this, desktopMode = false)
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (!url.isNullOrBlank() && url.contains("whatsapp.com", ignoreCase = true)) {
                             isWhatsAppPrewarmLoaded = true
+                            view?.evaluateJavascript(WHATSAPP_MOBILE_RESPONSIVE_JS, null)
                         }
                         runCatching { CookieManager.getInstance().flush() }
                     }
@@ -1648,8 +1673,10 @@ object FloatingMiniApps {
             }
 
             val urlBar = LinearLayout(context).apply {
+                tag = "fw_browser_url_bar"
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                visibility = View.GONE
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2083,7 +2110,9 @@ object FloatingMiniApps {
                 val proxyColor = if (isProxyModeEnabled) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8")
                 val incognitoLabel = if (isIncognitoMode) "🕵 Incognito: ON" else "🕵 Incognito: OFF"
                 val incognitoColor = if (isIncognitoMode) Color.parseColor("#C084FC") else Color.parseColor("#94A3B8")
+                val urlBarLabel = if (urlBar.visibility == View.VISIBLE) "🌐 Hide URL Bar" else "🌐 Show URL Bar"
                 if (browserMenuInitialized) {
+                    managed.updateMenuItemLabel("fw_browser_url_bar_toggle", urlBarLabel, accentColor)
                     managed.updateMenuItemLabel("fw_browser_bookmark_star", starLabel, starColor)
                     managed.updateMenuItemLabel("fw_browser_mode_toggle", modeLabel, accentColor)
                     managed.updateMenuItemLabel("fw_browser_adblock_toggle", adLabel, adColor)
@@ -2093,6 +2122,19 @@ object FloatingMiniApps {
                     browserMenuInitialized = true
                     managed.setMenuItems(
                         listOf(
+                            FloatingWindowManager.WindowMenuItem(
+                                id = "url_bar_toggle",
+                                label = urlBarLabel,
+                                tag = "fw_browser_url_bar_toggle",
+                                textColor = accentColor
+                            ) {
+                                urlBar.visibility = if (urlBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                                if (urlBar.visibility == View.VISIBLE) {
+                                    manager.ensureInputFocusFlags(managed)
+                                    etUrl.requestFocus()
+                                }
+                                refreshMenuItems()
+                            },
                             FloatingWindowManager.WindowMenuItem("back", "← Go back", "fw_browser_back") {
                                 val wv = tabs.getOrNull(activeTabIdx)?.webView
                                 if (wv?.canGoBack() == true) wv.goBack()
@@ -2705,7 +2747,7 @@ object FloatingMiniApps {
                 title = context.getString(R.string.floating_window_title_whatsapp),
                 url = "https://web.whatsapp.com",
                 iconRes = R.drawable.ic_radial_whatsapp,
-                defaultDesktop = true
+                defaultDesktop = false
             )
             "instagram" -> SocialSpec(
                 windowId = "floating_instagram",
@@ -2753,16 +2795,19 @@ object FloatingMiniApps {
             var pendingMetaAiTrigger = openMetaAi && appId == "whatsapp"
 
             fun applySocialViewportMode(wv: WebView, desktop: Boolean) {
+                if (appId == "whatsapp") {
+                    configureWhatsAppWebViewSettings(wv, desktopMode = desktop)
+                    if (!desktop) {
+                        wv.evaluateJavascript(WHATSAPP_MOBILE_RESPONSIVE_JS, null)
+                    }
+                    return
+                }
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     @Suppress("DEPRECATION")
                     databaseEnabled = true
-                    userAgentString = when {
-                        appId == "whatsapp" && desktop -> WHATSAPP_CHROME_DESKTOP_UA
-                        desktop -> DESKTOP_USER_AGENT
-                        else -> MOBILE_USER_AGENT
-                    }
+                    userAgentString = if (desktop) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
                     useWideViewPort = desktop
                     loadWithOverviewMode = desktop
                     setSupportZoom(true)
@@ -2807,6 +2852,9 @@ object FloatingMiniApps {
                             lastKnownUrl = url
                             if (isWhatsApp && url.contains("whatsapp.com", ignoreCase = true)) {
                                 isWhatsAppPrewarmLoaded = true
+                                if (!isDesktopMode) {
+                                    view?.evaluateJavascript(WHATSAPP_MOBILE_RESPONSIVE_JS, null)
+                                }
                             }
                             addBrowserHistory(context, view?.title ?: spec.title, url)
                         }
@@ -2944,6 +2992,9 @@ object FloatingMiniApps {
                 webView.loadUrl(spec.url)
             } else {
                 lastKnownUrl = currentLoadedUrl
+                if (!isDesktopMode) {
+                    webView.evaluateJavascript(WHATSAPP_MOBILE_RESPONSIVE_JS, null)
+                }
                 if (pendingMetaAiTrigger) {
                     webView.evaluateJavascript(
                         "window.__smartDotMetaAiOpened = false; " + getWhatsAppMetaAiOpenScript()
@@ -3588,7 +3639,7 @@ object FloatingMiniApps {
                     if (laterInputs.length > 0) {
                         laterInputs[0].click();
                     }
-                }, 350);
+                }, 50);
                 return 'clicked_trigger';
             }
             return 'none';
@@ -3834,7 +3885,7 @@ object FloatingMiniApps {
                             }
                         }, true);
                         (document.body || document.documentElement).appendChild(chip);
-                    }, 120);
+                    }, 50);
                 } catch (_) {}
             }, true);
             document.addEventListener('pointerdown', function(e) {
@@ -5792,7 +5843,8 @@ object FloatingMiniApps {
             selectionPillBar.addView(btnPillPaste)
             selectionPillBar.addView(btnPillSelectAll)
 
-            val etNote = EditText(context).apply {
+            val themedNotesContext = android.view.ContextThemeWrapper(context, R.style.Theme_MyApplication)
+            val etNote = EditText(themedNotesContext).apply {
                 tag = "fw_notes_input"
                 hint = "Write a note (line 1 becomes title)..."
                 setTextColor(Color.WHITE)
@@ -5801,7 +5853,6 @@ object FloatingMiniApps {
                 isFocusable = true
                 isFocusableInTouchMode = true
                 isLongClickable = true
-                setTextIsSelectable(true)
                 background = null
                 setPadding(dp(context, 4f), dp(context, 4f), dp(context, 4f), dp(context, 4f))
                 layoutParams = LinearLayout.LayoutParams(
@@ -5813,7 +5864,6 @@ object FloatingMiniApps {
             }
 
             fun wireSelectionFocus(et: EditText) {
-                et.setTextIsSelectable(true)
                 et.isLongClickable = true
                 et.isFocusable = true
                 et.isFocusableInTouchMode = true
@@ -5823,7 +5873,9 @@ object FloatingMiniApps {
                 et.setOnTouchListener { _, ev ->
                     if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                         manager.ensureInputFocusFlags(managed)
-                        et.requestFocus()
+                        if (!et.hasFocus()) {
+                            et.requestFocus()
+                        }
                     }
                     false
                 }
@@ -5997,7 +6049,7 @@ object FloatingMiniApps {
             readerTopBar.addView(btnReaderCopy)
             readerTopBar.addView(btnReaderDelete)
 
-            val etReaderContent = EditText(context).apply {
+            val etReaderContent = EditText(themedNotesContext).apply {
                 tag = "fw_notes_reader_content"
                 hint = "Note text (first line acts as title)..."
                 setTextColor(Color.WHITE)
@@ -6560,15 +6612,27 @@ object FloatingMiniApps {
             val ensureMenu = { menu: Menu ->
                 if (menu.findItem(android.R.id.copy) == null && et.text?.isNotEmpty() == true) {
                     menu.add(0, android.R.id.copy, 0, "Copy")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                } else {
+                    menu.findItem(android.R.id.copy)?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
                 }
                 if (menu.findItem(android.R.id.cut) == null && et.text?.isNotEmpty() == true) {
                     menu.add(0, android.R.id.cut, 1, "Cut")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                } else {
+                    menu.findItem(android.R.id.cut)?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
                 }
                 if (menu.findItem(android.R.id.paste) == null) {
                     menu.add(0, android.R.id.paste, 2, "Paste")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                } else {
+                    menu.findItem(android.R.id.paste)?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
                 }
                 if (menu.findItem(android.R.id.selectAll) == null && et.text?.isNotEmpty() == true) {
                     menu.add(0, android.R.id.selectAll, 3, "Select all")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                } else {
+                    menu.findItem(android.R.id.selectAll)?.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
                 }
             }
             val handleAction: (ActionMode, MenuItem) -> Boolean = { mode, item ->
@@ -6590,7 +6654,7 @@ object FloatingMiniApps {
                     }
                     android.R.id.selectAll -> {
                         et.selectAll()
-                        showPillForEditText(et)
+                        et.post { showPillForEditText(et) }
                         true
                     }
                     else -> false
@@ -6601,7 +6665,7 @@ object FloatingMiniApps {
                     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                         activeActionMode = mode
                         ensureMenu(menu)
-                        showPillForEditText(et)
+                        et.post { showPillForEditText(et) }
                         return true
                     }
 
@@ -6627,7 +6691,7 @@ object FloatingMiniApps {
                     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                         activeActionMode = mode
                         ensureMenu(menu)
-                        showPillForEditText(et)
+                        et.post { showPillForEditText(et) }
                         return true
                     }
 
@@ -6652,7 +6716,6 @@ object FloatingMiniApps {
         }
 
         editTexts.forEach { et ->
-            et.setTextIsSelectable(true)
             et.isLongClickable = true
             et.isFocusable = true
             et.isFocusableInTouchMode = true
@@ -6674,7 +6737,9 @@ object FloatingMiniApps {
                     MotionEvent.ACTION_DOWN -> {
                         keepPillOpenFromLongPress = false
                         onBeforeEditFocus?.invoke()
-                        et.requestFocus()
+                        if (!et.hasFocus()) {
+                            et.requestFocus()
+                        }
                     }
                     MotionEvent.ACTION_UP -> {
                         et.post {
@@ -6693,8 +6758,14 @@ object FloatingMiniApps {
             et.setOnLongClickListener {
                 keepPillOpenFromLongPress = true
                 onBeforeEditFocus?.invoke()
-                et.requestFocus()
-                showPillForEditText(et)
+                if (!et.hasFocus()) {
+                    et.requestFocus()
+                }
+                et.postDelayed({
+                    if (et.hasFocus() && (et.selectionStart != et.selectionEnd || keepPillOpenFromLongPress)) {
+                        showPillForEditText(et)
+                    }
+                }, 80L)
                 false
             }
         }
