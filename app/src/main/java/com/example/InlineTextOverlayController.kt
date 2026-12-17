@@ -127,7 +127,8 @@ class InlineTextOverlayController(
         onCutoutCopyImageToClipboardClicked: ((cutoutRect: RectF, viewW: Int, viewH: Int) -> Unit)? = null,
         onMetaAiTextClicked: ((text: String, question: String) -> Unit)? = null,
         onCutoutMetaAiClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int, question: String) -> Unit)? = null,
-        hideControlsUntilNodesReady: Boolean = false
+        hideControlsUntilNodesReady: Boolean = false,
+        onWordGoogleTranslateWithBoundsClicked: ((text: String, selectionBounds: Rect?) -> Unit)? = null
     ) {
         val refs = setupBaseOverlay(
             mode = OverlayMode.COPY,
@@ -164,7 +165,8 @@ class InlineTextOverlayController(
             onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked,
             onCutoutCopyImageToClipboardClicked = onCutoutCopyImageToClipboardClicked,
             onMetaAiTextClicked = onMetaAiTextClicked,
-            onCutoutMetaAiClicked = onCutoutMetaAiClicked
+            onCutoutMetaAiClicked = onCutoutMetaAiClicked,
+            onWordGoogleTranslateWithBoundsClicked = onWordGoogleTranslateWithBoundsClicked
         ) ?: return
 
         val (root, selView, controlsPill, wordActionBar, copyBtn) = refs
@@ -348,7 +350,8 @@ class InlineTextOverlayController(
         onCopyFullImageToClipboardClicked: (() -> Unit)? = null,
         onCutoutCopyImageToClipboardClicked: ((RectF, Int, Int) -> Unit)? = null,
         onMetaAiTextClicked: ((String, String) -> Unit)? = null,
-        onCutoutMetaAiClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null
+        onCutoutMetaAiClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null,
+        onWordGoogleTranslateWithBoundsClicked: ((String, Rect?) -> Unit)? = null
     ): BaseOverlayRefs? {
         dismissInternal()
 
@@ -599,7 +602,8 @@ class InlineTextOverlayController(
                     onFullScreenTranslateClicked = onFullScreenTranslateClicked,
                     onWordGoogleTranslateClicked = onWordGoogleTranslateClicked,
                     onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked,
-                    onMetaAiTextClicked = onMetaAiTextClicked
+                    onMetaAiTextClicked = onMetaAiTextClicked,
+                    onWordGoogleTranslateWithBoundsClicked = onWordGoogleTranslateWithBoundsClicked
                 )
             }
             if (index < wordTopRowCount) wordRow1.addView(btn) else wordRow2.addView(btn)
@@ -1007,7 +1011,8 @@ class InlineTextOverlayController(
         onFullScreenTranslateClicked: (() -> Unit)?,
         onWordGoogleTranslateClicked: ((String) -> Unit)?,
         onCopyFullImageToClipboardClicked: (() -> Unit)?,
-        onMetaAiTextClicked: ((String, String) -> Unit)?
+        onMetaAiTextClicked: ((String, String) -> Unit)?,
+        onWordGoogleTranslateWithBoundsClicked: ((String, Rect?) -> Unit)? = null
     ) {
         val chosen = activeCopyableText.trim()
         when (action) {
@@ -1080,9 +1085,21 @@ class InlineTextOverlayController(
                 onFullScreenTranslateClicked?.invoke()
             }
             SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE -> {
+                val anchorBounds = currentAnchorRect?.let {
+                    Rect(
+                        kotlin.math.floor(it.left.toDouble()).toInt(),
+                        kotlin.math.floor(it.top.toDouble()).toInt(),
+                        kotlin.math.ceil(it.right.toDouble()).toInt(),
+                        kotlin.math.ceil(it.bottom.toDouble()).toInt()
+                    )
+                }
                 val dismissCb = activeDismissCallback
                 dismissInternal()
-                onWordGoogleTranslateClicked?.invoke(chosen)
+                if (onWordGoogleTranslateWithBoundsClicked != null) {
+                    onWordGoogleTranslateWithBoundsClicked.invoke(chosen, anchorBounds)
+                } else {
+                    onWordGoogleTranslateClicked?.invoke(chosen)
+                }
                 dismissCb?.invoke()
             }
             SelectionToolbarHelper.ToolbarAction.COPY_IMAGE -> {

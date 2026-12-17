@@ -1031,6 +1031,136 @@ class SmartDotTwentyNineUpgradesTest {
         }
     }
 
+    @Test
+    fun `Anchored Translation Popup - Positions dynamically above or below selectionBounds, clamps margins, and drags smoothly`() {
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val scope = CoroutineScope(Dispatchers.Main + Job())
+        val density = appContext.resources.displayMetrics.density.coerceAtLeast(1f)
+        val screenW = appContext.resources.displayMetrics.widthPixels
+        val margin12 = (12f * density).toInt()
+        val gap8 = (8f * density).toInt()
+
+        val helper = ScreenTranslateHelper(
+            identifyLanguageFn = { "en" },
+            onlineTranslateFn = { _, _ -> "अनुवादित पाठ" to "en" },
+            translateBlockFn = { _, _, text, _ -> "अनुवाद: $text" }
+        )
+        ScreenTranslateHelper.testInternetAvailableOverride = true
+
+        val mini = MiniTextTranslatePopupOverlay(appContext, wm, clipboard) { helper }
+        val regionOcr = ScreenOcrHelper(
+            customOcrRunner = {
+                listOf(ScreenOcrHelper.OcrRawItem("Selected box", Rect(10, 10, 160, 40), isLine = true)) to emptyList()
+            }
+        )
+        val region = ImageRegionTranslateOverlay(appContext, wm, clipboard, { regionOcr }, { helper })
+        val sampleBmp = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+
+        try {
+            // 1) Text selection in mid-screen -> places directly ABOVE selectionBounds with Gravity.TOP | Gravity.START
+            val midWordBounds = Rect(64, 340, 220, 384)
+            mini.show("Hello", Color.CYAN, scope, selectionBounds = midWordBounds)
+            val deadline1 = System.currentTimeMillis() + 3000L
+            while (mini.getTranslatedText().isEmpty() && System.currentTimeMillis() < deadline1) {
+                ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS)
+                Thread.sleep(10)
+            }
+            val miniRoot = mini.getOverlayRootView()!!
+            val lpMid = miniRoot.layoutParams as WindowManager.LayoutParams
+            assertEquals(android.view.Gravity.TOP or android.view.Gravity.START, lpMid.gravity)
+            assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, lpMid.width)
+            assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, lpMid.height)
+            assertEquals(0f, lpMid.dimAmount, 0.001f)
+            assertEquals(0, lpMid.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            assertEquals(midWordBounds.left, lpMid.x)
+            val measuredMidH = miniRoot.measuredHeight.coerceAtLeast(1)
+            assertEquals(midWordBounds.top - measuredMidH - gap8, lpMid.y)
+
+            // Dragging updates WindowManager.LayoutParams x/y cleanly
+            val wrapper = (miniRoot as ViewGroup).getChildAt(0)
+            val startX = lpMid.x
+            val startY = lpMid.y
+            val tDown = 1000L
+            wrapper.dispatchTouchEvent(MotionEvent.obtain(tDown, tDown, MotionEvent.ACTION_DOWN, 100f, 300f, 0))
+            wrapper.dispatchTouchEvent(MotionEvent.obtain(tDown, tDown + 40L, MotionEvent.ACTION_MOVE, 130f, 345f, 0))
+            wrapper.dispatchTouchEvent(MotionEvent.obtain(tDown, tDown + 80L, MotionEvent.ACTION_UP, 130f, 345f, 0))
+            assertTrue("Popup must be draggable horizontally", lpMid.x > startX)
+            assertTrue("Popup must be draggable vertically", lpMid.y > startY)
+            mini.dismiss()
+
+            // 2) Text selection near top status bar & right screen edge -> flips BELOW selectionBounds and clamps x within 12dp
+            val topRightBounds = Rect(screenW - 20, 28, screenW - 2, 64)
+            mini.show("Corner", Color.CYAN, scope, selectionBounds = topRightBounds)
+            val deadline2 = System.currentTimeMillis() + 3000L
+            while (mini.getTranslatedText().isEmpty() && System.currentTimeMillis() < deadline2) {
+                ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS)
+                Thread.sleep(10)
+            }
+            val topRightRoot = mini.getOverlayRootView()!!
+            val lpTopRight = topRightRoot.layoutParams as WindowManager.LayoutParams
+            val popupW = topRightRoot.measuredWidth.coerceAtLeast(1)
+            assertEquals(topRightBounds.bottom + gap8, lpTopRight.y)
+            assertEquals((screenW - popupW - margin12).coerceAtLeast(margin12), lpTopRight.x)
+            mini.dismiss()
+
+            // 3) ScreenTextCopyController cutout region translation positions ImageRegionTranslateOverlay at cutout bounds
+            val copyCtrl = ScreenTextCopyController(
+                context = appContext,
+                serviceScope = scope,
+                clipboardManager = clipboard,
+                getAccentColor = { Color.CYAN },
+                dismissActivePopup = {},
+                setHostOverlaysVisible = {},
+                onAccessibilityRequired = {},
+                ocrHelperFactory = { regionOcr },
+                translateHelperFactory = { helper },
+                screenBitmapCapturer = { cb -> cb(sampleBmp) }
+            )
+            copyCtrl.setRetainedBitmapForTest(sampleBmp)
+            val cutoutMethod = ScreenTextCopyController::class.java.getDeclaredMethod(
+                "launchFloatingGoogleTranslateCutout",
+                android.graphics.RectF::class.java,
+                List::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+            cutoutMethod.invoke(
+                copyCtrl,
+                android.graphics.RectF(42f, 520f, 220f, 640f),
+                emptyList<SmartDotAccessibilityService.ScreenTextNode>(),
+                screenW,
+                appContext.resources.displayMetrics.heightPixels
+            )
+            val regOverlay = copyCtrl.getImageRegionTranslateOverlay()!!
+            val deadline3 = System.currentTimeMillis() + 3000L
+            while (regOverlay.getCombinedTranslatedText().isBlank() && System.currentTimeMillis() < deadline3) {
+                ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS)
+                Thread.sleep(10)
+            }
+            val regRoot = regOverlay.getOverlayRootView()!!
+            val regLp = regRoot.layoutParams as WindowManager.LayoutParams
+            assertEquals(android.view.Gravity.TOP or android.view.Gravity.START, regLp.gravity)
+            assertEquals(WindowManager.LayoutParams.WRAP_CONTENT, regLp.width)
+            assertEquals(42, regLp.x)
+            assertEquals(520 - regRoot.measuredHeight - gap8, regLp.y)
+            copyCtrl.release()
+            regOverlay.dismiss()
+
+            // Also verify direct ImageRegionTranslateOverlay near top edge flips below region bounds
+            region.show(sampleBmp, accentColor = Color.CYAN, serviceScope = scope, selectionBounds = Rect(24, 30, 220, 140))
+            val regTopLp = region.getOverlayRootView()!!.layoutParams as WindowManager.LayoutParams
+            assertEquals(140 + gap8, regTopLp.y)
+            assertEquals(24, regTopLp.x)
+            region.dismiss()
+        } finally {
+            mini.dismiss()
+            region.dismiss()
+            sampleBmp.recycle()
+            scope.cancel()
+        }
+    }
+
     private fun findFirstWebView(view: View): WebView? {
         if (view is WebView) return view
         if (view is ViewGroup) {

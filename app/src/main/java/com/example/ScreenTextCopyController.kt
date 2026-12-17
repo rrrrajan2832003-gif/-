@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
@@ -503,7 +504,10 @@ class ScreenTextCopyController(
             onCutoutMetaAiClicked = { boxRect, overlappingNodes, viewW, viewH, question ->
                 launchMetaAiCutout(boxRect, overlappingNodes, viewW, viewH, question)
             },
-            hideControlsUntilNodesReady = hideControlsUntilReady
+            hideControlsUntilNodesReady = hideControlsUntilReady,
+            onWordGoogleTranslateWithBoundsClicked = { selectedText, selectionBounds ->
+                launchFloatingGoogleTranslateText(selectedText, selectionBounds)
+            }
         )
     }
 
@@ -801,7 +805,11 @@ class ScreenTextCopyController(
         }
     }
 
-    private fun launchFloatingGoogleTranslateText(selectedText: String) {
+    @JvmOverloads
+    private fun launchFloatingGoogleTranslateText(
+        selectedText: String,
+        selectionBounds: Rect? = null
+    ) {
         val cleanText = selectedText.trim()
         val accent = runCatching { getAccentColor() }.getOrDefault(Color.parseColor("#00E5FF"))
         if (cleanText.isNotEmpty()) {
@@ -815,7 +823,8 @@ class ScreenTextCopyController(
             popup.show(
                 selectedText = cleanText,
                 accentColor = accent,
-                serviceScope = serviceScope
+                serviceScope = serviceScope,
+                selectionBounds = selectionBounds
             )
             return
         }
@@ -828,7 +837,8 @@ class ScreenTextCopyController(
                     showInPlaceImageRegionTranslation(
                         croppedBitmap = copy,
                         fallbackNodes = emptyList(),
-                        accentColor = accent
+                        accentColor = accent,
+                        selectionBounds = selectionBounds
                     )
                 } finally {
                     runCatching { if (!copy.isRecycled) copy.recycle() }
@@ -847,6 +857,12 @@ class ScreenTextCopyController(
         viewH: Int
     ) {
         val accent = runCatching { getAccentColor() }.getOrDefault(Color.parseColor("#00E5FF"))
+        val regionBounds = Rect(
+            kotlin.math.floor(boxRect.left.toDouble()).toInt(),
+            kotlin.math.floor(boxRect.top.toDouble()).toInt(),
+            kotlin.math.ceil(boxRect.right.toDouble()).toInt(),
+            kotlin.math.ceil(boxRect.bottom.toDouble()).toInt()
+        )
         val cropped = cropCutoutBitmap(boxRect, viewW, viewH)
         val fallbackCropNodes = mapNodesToCropCoordinates(
             nodes = overlappingNodes,
@@ -861,7 +877,8 @@ class ScreenTextCopyController(
                 showInPlaceImageRegionTranslation(
                     croppedBitmap = cropped,
                     fallbackNodes = fallbackCropNodes,
-                    accentColor = accent
+                    accentColor = accent,
+                    selectionBounds = regionBounds
                 )
             } else {
                 Toast.makeText(context, context.getString(R.string.cutout_no_text), Toast.LENGTH_SHORT).show()
@@ -902,7 +919,8 @@ class ScreenTextCopyController(
     private fun showInPlaceImageRegionTranslation(
         croppedBitmap: Bitmap?,
         fallbackNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
-        accentColor: Int
+        accentColor: Int,
+        selectionBounds: Rect? = null
     ) {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val overlay = imageRegionTranslateOverlay ?: ImageRegionTranslateOverlay(
@@ -917,7 +935,8 @@ class ScreenTextCopyController(
             croppedBitmap = croppedBitmap,
             fallbackNodes = fallbackNodes,
             accentColor = accentColor,
-            serviceScope = serviceScope
+            serviceScope = serviceScope,
+            selectionBounds = selectionBounds
         )
     }
 

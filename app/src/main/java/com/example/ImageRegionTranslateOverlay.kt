@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -16,6 +17,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -61,6 +63,8 @@ class ImageRegionTranslateOverlay(
     private var resultScrollView: ScrollView? = null
     private var resultTextView: TextView? = null
     private var activeOverlayWindowManager: WindowManager? = null
+    private var activeLayoutParams: WindowManager.LayoutParams? = null
+    private var activeSelectionBounds: Rect? = null
     private var ownedBitmap: Bitmap? = null
     private var activeJob: Job? = null
     private var requestToken: Long = 0L
@@ -68,6 +72,7 @@ class ImageRegionTranslateOverlay(
     private var lastUsedOnlineEngine: Boolean = true
     private var currentCombinedText: String = ""
     private var currentTranslatedNodes: List<ScreenTranslateHelper.TranslatedNode> = emptyList()
+    private var hasUserDragged: Boolean = false
 
     fun isShowing(): Boolean = rootScrim != null
 
@@ -99,16 +104,20 @@ class ImageRegionTranslateOverlay(
             .joinToString("\n\n")
     }
 
+    @JvmOverloads
     @SuppressLint("ClickableViewAccessibility")
     fun show(
         croppedBitmap: Bitmap?,
         fallbackNodes: List<SmartDotAccessibilityService.ScreenTextNode> = emptyList(),
         accentColor: Int,
         serviceScope: CoroutineScope,
-        onDismiss: (() -> Unit)? = null
+        onDismiss: (() -> Unit)? = null,
+        selectionBounds: Rect? = null
     ) {
         dismiss()
         val token = ++requestToken
+        activeSelectionBounds = selectionBounds?.let { Rect(it) }
+        hasUserDragged = false
 
         val bitmapCopy = croppedBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
             runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
@@ -116,9 +125,13 @@ class ImageRegionTranslateOverlay(
         ownedBitmap = bitmapCopy
 
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-        val screenW = context.resources.displayMetrics.widthPixels.coerceAtLeast((320 * density).toInt())
-        val screenH = context.resources.displayMetrics.heightPixels.coerceAtLeast((480 * density).toInt())
-        val maxCardW = (screenW * 0.90f).toInt().coerceAtLeast((260 * density).toInt())
+        val viewport = resolveSafeViewport(density)
+        val screenH = viewport.screenH
+        val maxAllowedW = (viewport.screenW - viewport.horizontalMargin * 2).coerceAtLeast((220 * density).toInt())
+        val maxCardW = (viewport.screenW * 0.88f).toInt().coerceIn(
+            (240 * density).toInt().coerceAtMost(maxAllowedW),
+            maxAllowedW
+        )
 
         val scrim = object : FrameLayout(context) {
             override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
@@ -129,16 +142,118 @@ class ImageRegionTranslateOverlay(
                 }
                 return super.dispatchKeyEvent(event)
             }
+
+            override fun onTouchEvent(event: MotionEvent?): Boolean {
+                if (event?.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    dismiss()
+                    onDismiss?.invoke()
+                    return true
+                }
+                return super.onTouchEvent(event)
+            }
         }.apply {
             setBackgroundColor(Color.TRANSPARENT)
             isFocusableInTouchMode = true
-            setOnClickListener {
-                dismiss()
-                onDismiss?.invoke()
-            }
         }
 
-        val popupWrapper = LinearLayout(context).apply {
+        lateinit var params: WindowManager.LayoutParams
+        val dragSlopPx = (6f * density).coerceAtLeast(4f)
+        var btnCopyAllRef: ImageButton? = null
+        var btnCloseRef: ImageButton? = null
+        var scrollPanelRef: ScrollView? = null
+
+        val popupWrapper = object : LinearLayout(context) {
+            private var downRawX = 0f
+            private var downRawY = 0f
+            private var startParamX = 0
+            private var startParamY = 0
+            private var isDragging = false
+            private var touchedActionBtn = false
+
+            private fun isPointInChild(child: View?, rawX: Float, rawY: Float): Boolean {
+                if (child == null || child.visibility != View.VISIBLE) return false
+                val loc = IntArray(2)
+                child.getLocationOnScreen(loc)
+                val x = rawX.toInt()
+                val y = rawY.toInt()
+                return x in loc[0]..(loc[0] + child.width) && y in loc[1]..(loc[1] + child.height)
+            }
+
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        startParamX = params.x
+                        startParamY = params.y
+                        isDragging = false
+                        touchedActionBtn = isPointInChild(btnCopyAllRef, ev.rawX, ev.rawY) ||
+                            isPointInChild(btnCloseRef, ev.rawX, ev.rawY)
+                        return false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (touchedActionBtn) return false
+                        val dx = ev.rawX - downRawX
+                        val dy = ev.rawY - downRawY
+                        if (!isDragging && (abs(dx) > dragSlopPx || abs(dy) > dragSlopPx)) {
+                            val sp = scrollPanelRef
+                            val canScrollV = sp != null &&
+                                (sp.canScrollVertically(-1) || sp.canScrollVertically(1)) &&
+                                isPointInChild(sp, downRawX, downRawY) &&
+                                abs(dy) > abs(dx)
+                            if (canScrollV) return false
+                            isDragging = true
+                            return true
+                        }
+                        return isDragging
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isDragging = false
+                        touchedActionBtn = false
+                    }
+                }
+                return false
+            }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = event.rawX
+                        downRawY = event.rawY
+                        startParamX = params.x
+                        startParamY = params.y
+                        isDragging = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - downRawX
+                        val dy = event.rawY - downRawY
+                        if (!isDragging && (abs(dx) > dragSlopPx || abs(dy) > dragSlopPx)) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            hasUserDragged = true
+                            val vp = resolveSafeViewport(density)
+                            val w = scrim.width.takeIf { it > 0 } ?: scrim.measuredWidth.coerceAtLeast(1)
+                            val h = scrim.height.takeIf { it > 0 } ?: scrim.measuredHeight.coerceAtLeast(1)
+                            val maxX = (vp.screenW - w - vp.horizontalMargin).coerceAtLeast(vp.horizontalMargin)
+                            val maxY = (vp.screenH - h - vp.bottomMargin).coerceAtLeast(vp.minTopY)
+                            params.x = (startParamX + dx.toInt()).coerceIn(vp.horizontalMargin, maxX)
+                            params.y = (startParamY + dy.toInt()).coerceIn(vp.minTopY, maxY)
+                            val wm = activeOverlayWindowManager ?: windowManager
+                            runCatching { wm.updateViewLayout(scrim, params) }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isDragging = false
+                        touchedActionBtn = false
+                        return true
+                    }
+                }
+                return super.onTouchEvent(event)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false
@@ -148,7 +263,7 @@ class ImageRegionTranslateOverlay(
         val wrapperLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
+            Gravity.TOP or Gravity.START
         )
 
         val card = LinearLayout(context).apply {
@@ -222,6 +337,7 @@ class ImageRegionTranslateOverlay(
                 copyAllTranslatedText(serviceScope)
             }
         }
+        btnCopyAllRef = btnCopyAll
 
         val btnClose = ImageButton(context).apply {
             id = R.id.btn_region_translate_close
@@ -244,6 +360,7 @@ class ImageRegionTranslateOverlay(
                 onDismiss?.invoke()
             }
         }
+        btnCloseRef = btnClose
 
         header.addView(badge)
         header.addView(spacer)
@@ -297,6 +414,7 @@ class ImageRegionTranslateOverlay(
             )
         }
         resultScrollView = scrollPanel
+        scrollPanelRef = scrollPanel
 
         val tvResult = TextView(context).apply {
             id = R.id.tv_region_translate_result
@@ -356,42 +474,25 @@ class ImageRegionTranslateOverlay(
         popupWrapper.addView(card)
         scrim.addView(popupWrapper, wrapperLp)
 
-        var dragDownX = 0f
-        var dragDownY = 0f
-        var startTransX = 0f
-        var startTransY = 0f
-        header.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    dragDownX = ev.rawX
-                    dragDownY = ev.rawY
-                    startTransX = popupWrapper.translationX
-                    startTransY = popupWrapper.translationY
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - dragDownX
-                    val dy = ev.rawY - dragDownY
-                    if (abs(dx) > 4f * density || abs(dy) > 4f * density) {
-                        popupWrapper.translationX = startTransX + dx
-                        popupWrapper.translationY = startTransY + dy
-                        true
-                    } else {
-                        false
-                    }
-                }
-                else -> false
-            }
-        }
+        val maxMeasureW = (viewport.screenW - viewport.horizontalMargin * 2).coerceAtLeast((180 * density).toInt())
+        val maxMeasureH = (viewport.screenH - viewport.minTopY - viewport.bottomMargin).coerceAtLeast((140 * density).toInt())
+        scrim.measure(
+            View.MeasureSpec.makeMeasureSpec(maxMeasureW, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(maxMeasureH, View.MeasureSpec.AT_MOST)
+        )
+        val initW = scrim.measuredWidth.coerceAtLeast((220 * density).toInt())
+        val initH = scrim.measuredHeight.coerceAtLeast((96 * density).toInt())
+        val (initX, initY) = computeAnchoredWindowPosition(activeSelectionBounds, initW, initH, density)
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            0,
-            0,
+        params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            initX,
+            initY,
             SmartDotAccessibilityService.defaultAppOverlayType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -399,10 +500,21 @@ class ImageRegionTranslateOverlay(
             dimAmount = 0f
             flags = flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
             setTitle("SmartDotRegionTranslate")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+            }
         }
 
         rootScrim = scrim
         cardContainer = card
+        activeLayoutParams = params
 
         try {
             activeOverlayWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
@@ -470,6 +582,7 @@ class ImageRegionTranslateOverlay(
                     text = context.getString(R.string.cutout_no_text)
                     visibility = View.VISIBLE
                 }
+                repositionPopupToSelectionBounds(density)
                 return@launch
             }
 
@@ -513,7 +626,101 @@ class ImageRegionTranslateOverlay(
                     visibility = View.VISIBLE
                 }
             }
+            repositionPopupToSelectionBounds(density)
         }
+    }
+
+    private fun repositionPopupToSelectionBounds(density: Float) {
+        if (hasUserDragged) return
+        val scrim = rootScrim ?: return
+        val params = activeLayoutParams ?: return
+        val vp = resolveSafeViewport(density)
+        val maxMeasureW = (vp.screenW - vp.horizontalMargin * 2).coerceAtLeast((180 * density).toInt())
+        val maxMeasureH = (vp.screenH - vp.minTopY - vp.bottomMargin).coerceAtLeast((140 * density).toInt())
+        scrim.measure(
+            View.MeasureSpec.makeMeasureSpec(maxMeasureW, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(maxMeasureH, View.MeasureSpec.AT_MOST)
+        )
+        val measuredW = scrim.measuredWidth.coerceAtLeast((220 * density).toInt())
+        val measuredH = scrim.measuredHeight.coerceAtLeast((96 * density).toInt())
+        val (newX, newY) = computeAnchoredWindowPosition(activeSelectionBounds, measuredW, measuredH, density)
+        if (params.x != newX || params.y != newY) {
+            params.x = newX
+            params.y = newY
+            val wm = activeOverlayWindowManager ?: windowManager
+            runCatching { wm.updateViewLayout(scrim, params) }
+        }
+    }
+
+    private data class SafeViewport(
+        val screenW: Int,
+        val screenH: Int,
+        val horizontalMargin: Int,
+        val minTopY: Int,
+        val bottomMargin: Int
+    )
+
+    private fun resolveSafeViewport(density: Float): SafeViewport {
+        val dm = context.resources.displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast((320 * density).toInt())
+        val screenH = dm.heightPixels.coerceAtLeast((480 * density).toInt())
+        var statusTopPx = 0
+        var navBottomPx = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val insets = windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.statusBars() or
+                        WindowInsets.Type.navigationBars() or
+                        WindowInsets.Type.displayCutout()
+                )
+                statusTopPx = insets.top
+                navBottomPx = insets.bottom
+            }
+        }
+        if (statusTopPx <= 0) {
+            val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) {
+                statusTopPx = runCatching { context.resources.getDimensionPixelSize(resId) }.getOrDefault(0)
+            }
+        }
+        val horizontalMargin = (12f * density).toInt()
+        val minTopY = (statusTopPx + (4f * density).toInt()).coerceAtLeast((12f * density).toInt())
+        val bottomMargin = navBottomPx + (12f * density).toInt()
+        return SafeViewport(screenW, screenH, horizontalMargin, minTopY, bottomMargin)
+    }
+
+    private fun computeAnchoredWindowPosition(
+        selectionBounds: Rect?,
+        popupW: Int,
+        popupH: Int,
+        density: Float
+    ): Pair<Int, Int> {
+        val vp = resolveSafeViewport(density)
+        val minX = vp.horizontalMargin
+        val maxX = (vp.screenW - popupW - vp.horizontalMargin).coerceAtLeast(minX)
+        val minY = vp.minTopY
+        val maxY = (vp.screenH - popupH - vp.bottomMargin).coerceAtLeast(minY)
+
+        if (selectionBounds == null) {
+            val centerX = ((vp.screenW - popupW) / 2).coerceIn(minX, maxX)
+            val centerY = ((vp.screenH - popupH) / 2).coerceIn(minY, maxY)
+            return centerX to centerY
+        }
+
+        val anchorGap = (8f * density).toInt()
+        val targetX = selectionBounds.left.coerceIn(minX, maxX)
+        val aboveY = selectionBounds.top - popupH - anchorGap
+        val belowY = selectionBounds.bottom + anchorGap
+        val targetY = when {
+            aboveY >= minY -> aboveY.coerceAtMost(maxY)
+            belowY <= maxY -> belowY.coerceAtLeast(minY)
+            else -> {
+                val spaceAbove = selectionBounds.top - minY
+                val spaceBelow = (vp.screenH - vp.bottomMargin) - selectionBounds.bottom
+                (if (spaceBelow >= spaceAbove) belowY else aboveY).coerceIn(minY, maxY)
+            }
+        }
+        return targetX to targetY
     }
 
     private fun copyAllTranslatedText(serviceScope: CoroutineScope) {
@@ -554,6 +761,9 @@ class ImageRegionTranslateOverlay(
             runCatching { ownerWm.removeView(view) }
         }
         activeOverlayWindowManager = null
+        activeLayoutParams = null
+        activeSelectionBounds = null
+        hasUserDragged = false
         rootScrim = null
         cardContainer = null
         langBadgeView = null
