@@ -27,24 +27,6 @@
         android:paddingEnd="8dp">
 
         <TextView
-            android:id="@+id/btn_inline_translate_mode"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:clickable="true"
-            android:contentDescription="Toggle Online Fast Translation Mode"
-            android:focusable="true"
-            android:gravity="center"
-            android:minWidth="48dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="@string/screen_translate_mode_online"
-            android:textColor="#34D399"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/btn_inline_target_lang"
             android:layout_width="wrap_content"
             android:layout_height="48dp"
@@ -115,13 +97,35 @@
         android:padding="6dp"
         android:visibility="gone" />
 
-    <!-- Brief status pill while bulk offline translation prepares/runs -->
+    <!-- Sleek Top-Center Online / Offline Status Pill for Full-Screen Translate -->
+    <TextView
+        android:id="@+id/btn_inline_translate_mode"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="10dp"
+        android:clickable="true"
+        android:contentDescription="Toggle Online Fast Translation Mode"
+        android:elevation="10dp"
+        android:focusable="true"
+        android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="5dp"
+        android:text="@string/screen_translate_mode_online"
+        android:textColor="#34D399"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Brief status pill while bulk translation prepares/runs -->
     <TextView
         android:id="@+id/tv_inline_status_pill"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="66dp"
+        android:layout_marginTop="52dp"
         android:elevation="9dp"
         android:paddingStart="14dp"
         android:paddingTop="6dp"

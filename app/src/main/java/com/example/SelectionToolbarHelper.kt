@@ -373,11 +373,11 @@ object SelectionToolbarHelper {
             iconRes = R.drawable.ic_toolbar_speak,
             contentDesc = "Speak or read aloud"
         ),
-        TRANSLATE(
-            id = "translate",
-            label = "Translate Selection",
-            iconRes = R.drawable.ic_toolbar_google_translate,
-            contentDesc = "Translate selection"
+        META_AI(
+            id = "meta_ai",
+            label = "Meta AI",
+            iconRes = R.drawable.ic_floating_meta_ai,
+            contentDesc = "Open in Meta AI"
         ),
         SEARCH(
             id = "search",
@@ -438,6 +438,7 @@ object SelectionToolbarHelper {
             fun fromId(id: String): ToolbarAction? = when (id) {
                 "gemini" -> FLOATING_BROWSER
                 "google_lens" -> FLOATING_GOOGLE_TRANSLATE
+                "translate" -> META_AI
                 else -> entries.find { it.id == id }
             }
         }
@@ -445,7 +446,7 @@ object SelectionToolbarHelper {
 
     val DEFAULT_ORDER: List<ToolbarAction> = listOf(
         ToolbarAction.SHARE,
-        ToolbarAction.TRANSLATE,
+        ToolbarAction.META_AI,
         ToolbarAction.FLOATING_BROWSER,
         ToolbarAction.CHATGPT,
         ToolbarAction.SEARCH,

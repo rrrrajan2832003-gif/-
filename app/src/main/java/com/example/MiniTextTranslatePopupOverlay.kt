@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.method.ScrollingMovementMethod
 import android.util.Log
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -26,6 +27,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.widget.TooltipCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.database.ClipEntry
 import com.example.database.SmartDotDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -50,10 +53,12 @@ class MiniTextTranslatePopupOverlay(
     private var rootScrim: FrameLayout? = null
     private var cardContainer: LinearLayout? = null
     private var resultTextView: TextView? = null
+    private var activeOverlayWindowManager: WindowManager? = null
     private var activeJob: Job? = null
     private var requestToken: Long = 0L
     private var currentTranslatedText: String = ""
     private var currentTargetLanguageCode: String = "hi"
+    private var lastUsedOnlineEngine: Boolean = true
 
     fun isShowing(): Boolean = rootScrim != null
 
@@ -68,6 +73,9 @@ class MiniTextTranslatePopupOverlay(
 
     @VisibleForTesting
     internal fun getTargetLanguageCode(): String = currentTargetLanguageCode
+
+    @VisibleForTesting
+    internal fun isUsingOnlineEngine(): Boolean = lastUsedOnlineEngine
 
     @SuppressLint("ClickableViewAccessibility")
     fun show(
@@ -96,7 +104,7 @@ class MiniTextTranslatePopupOverlay(
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            setBackgroundColor(Color.argb(64, 8, 13, 26))
+            setBackgroundColor(Color.TRANSPARENT)
             isFocusableInTouchMode = true
             setOnClickListener {
                 dismiss()
@@ -104,7 +112,7 @@ class MiniTextTranslatePopupOverlay(
             }
         }
 
-        val maxTextW = (maxCardW - (92 * density).toInt()).coerceAtLeast((130 * density).toInt())
+        val maxTextW = (maxCardW - (96 * density).toInt()).coerceAtLeast((150 * density).toInt())
 
         val popupWrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,10 +169,12 @@ class MiniTextTranslatePopupOverlay(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = (8 * density).toInt()
+                marginEnd = (6 * density).toInt()
             }
         }
         resultTextView = tvTranslated
+
+        lastUsedOnlineEngine = translateHelperProvider().shouldUseOnlineEngine(context)
 
         val actionSizePx = (30 * density).toInt()
         val copyPadPx = (7 * density).toInt()
@@ -262,30 +272,32 @@ class MiniTextTranslatePopupOverlay(
             }
         }
 
-        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             0,
             0,
-            layoutType,
+            SmartDotAccessibilityService.defaultAppOverlayType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            dimAmount = 0f
+            flags = flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+            setTitle("SmartDotMiniTranslate")
         }
 
         rootScrim = scrim
         cardContainer = card
         try {
-            windowManager.addView(scrim, params)
+            activeOverlayWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                fallbackWindowManager = windowManager,
+                view = scrim,
+                params = params
+            )
+            ViewCompat.requestApplyInsets(scrim)
             scrim.requestFocus()
         } catch (e: Exception) {
             Log.e(TAG, "Failed adding MiniTextTranslatePopupOverlay", e)
@@ -300,12 +312,13 @@ class MiniTextTranslatePopupOverlay(
         val popupScope = CoroutineScope(Dispatchers.Main.immediate + job)
 
         popupScope.launch {
-            val result = translateHelperProvider().translateOnlineOnly(cleanSource)
+            val outcome = translateHelperProvider().translateOnlineOrOffline(context, cleanSource)
             if (token != requestToken || rootScrim == null) return@launch
-            if (result != null && result.translatedText.isNotBlank()) {
-                currentTranslatedText = result.translatedText
-                currentTargetLanguageCode = result.targetLanguageTag
-                resultTextView?.text = result.translatedText
+            if (outcome != null && outcome.result.translatedText.isNotBlank()) {
+                lastUsedOnlineEngine = outcome.usedOnline
+                currentTranslatedText = outcome.result.translatedText
+                currentTargetLanguageCode = outcome.result.targetLanguageTag
+                resultTextView?.text = outcome.result.translatedText
             } else {
                 currentTranslatedText = ""
                 resultTextView?.text = "Translation failed. Check internet connection."
@@ -333,9 +346,11 @@ class MiniTextTranslatePopupOverlay(
         requestToken++
         activeJob?.cancel()
         activeJob = null
+        val ownerWm = activeOverlayWindowManager ?: windowManager
         rootScrim?.let { view ->
-            runCatching { windowManager.removeView(view) }
+            runCatching { ownerWm.removeView(view) }
         }
+        activeOverlayWindowManager = null
         rootScrim = null
         cardContainer = null
         resultTextView = null

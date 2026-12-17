@@ -1289,11 +1289,11 @@
 
         </FrameLayout>
 
-        <!-- Thin 14dp Bottom Swipe Handle Bar with centered 40dp x 3dp rounded pill -->
+        <!-- 24dp Bottom Swipe Handle Touch Zone with centered 40dp x 3dp rounded pill -->
         <FrameLayout
             android:id="@+id/popup_bottom_handle"
             android:layout_width="match_parent"
-            android:layout_height="14dp"
+            android:layout_height="24dp"
             android:layout_gravity="bottom"
             android:tag="popup_bottom_handle"
             android:background="@android:color/transparent"

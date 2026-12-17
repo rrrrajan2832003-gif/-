@@ -1079,10 +1079,29 @@ object FloatingAudioRecorder {
         }
     }
 
+    private fun stopAndReleaseMediaProjectionImmediate() {
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        pendingProjectionData = null
+        pendingProjectionResultCode = Activity.RESULT_CANCELED
+    }
+
+    @JvmStatic
+    fun releaseProjectionIfIdle(context: Context? = null) {
+        if (state == RecorderState.IDLE && !isCaptureThreadRunning) {
+            stopAndReleaseMediaProjectionImmediate()
+            if (context != null) {
+                foregroundUpgradeCallback?.invoke(context, false, false)
+            }
+        }
+    }
+
     fun deleteRecording(context: Context) {
         isCaptureThreadRunning = false
         state = RecorderState.IDLE
         mainHandler.removeCallbacks(tickerRunnable)
+        stopAndReleaseMediaProjectionImmediate()
+        foregroundUpgradeCallback?.invoke(context, false, false)
         val threadToJoin = captureThread
         captureThread = null
         val sourcePcm = tempPcmFile
@@ -1101,12 +1120,16 @@ object FloatingAudioRecorder {
 
     fun saveAndStop(context: Context, onSaved: ((Uri?) -> Unit)? = null) {
         if (state == RecorderState.IDLE && tempPcmFile == null) {
+            stopAndReleaseMediaProjectionImmediate()
+            foregroundUpgradeCallback?.invoke(context, false, false)
             onSaved?.invoke(null)
             return
         }
         val appCtx = context.applicationContext ?: context
         state = RecorderState.IDLE
         isCaptureThreadRunning = false
+        stopAndReleaseMediaProjectionImmediate()
+        foregroundUpgradeCallback?.invoke(appCtx, false, false)
         isConvertingToMp3 = true
         mainHandler.removeCallbacks(tickerRunnable)
 
@@ -1299,10 +1322,7 @@ object FloatingAudioRecorder {
         captureThread = null
         tempPcmFile?.let { runCatching { it.delete() } }
         tempPcmFile = null
-        runCatching { mediaProjection?.stop() }
-        mediaProjection = null
-        pendingProjectionData = null
-        pendingProjectionResultCode = Activity.RESULT_CANCELED
+        stopAndReleaseMediaProjectionImmediate()
         projectionPromptLauncher = null
         foregroundUpgradeCallback = null
         state = RecorderState.IDLE

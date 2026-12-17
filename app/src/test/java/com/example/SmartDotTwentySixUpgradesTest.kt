@@ -56,17 +56,17 @@ class SmartDotTwentySixUpgradesTest {
 
     @Test
     fun `Upgrade 1 - Floating Google Translate replaces Lens in Toolbar while preserving Offline Translate and Edge Lens Shortcut`() {
-        assertTrue(SelectionToolbarHelper.DEFAULT_ORDER.contains(SelectionToolbarHelper.ToolbarAction.TRANSLATE))
+        assertTrue(SelectionToolbarHelper.DEFAULT_ORDER.contains(SelectionToolbarHelper.ToolbarAction.META_AI))
         assertTrue(ACTION_LIST.any { it.id == "google_lens" })
         assertEquals(
-            SelectionToolbarHelper.ToolbarAction.TRANSLATE,
+            SelectionToolbarHelper.ToolbarAction.META_AI,
             SelectionToolbarHelper.DEFAULT_ORDER[1]
         )
         assertEquals(
             SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
             SelectionToolbarHelper.DEFAULT_ORDER[10]
         )
-        assertEquals(R.drawable.ic_toolbar_google_translate, SelectionToolbarHelper.ToolbarAction.TRANSLATE.iconRes)
+        assertEquals(R.drawable.ic_floating_meta_ai, SelectionToolbarHelper.ToolbarAction.META_AI.iconRes)
         assertEquals(R.drawable.ic_toolbar_translate, SelectionToolbarHelper.ToolbarAction.FLOATING_GOOGLE_TRANSLATE.iconRes)
 
         val textUrl = SelectionToolbarHelper.buildGoogleTranslateTextUrl("Good morning world", "hi")

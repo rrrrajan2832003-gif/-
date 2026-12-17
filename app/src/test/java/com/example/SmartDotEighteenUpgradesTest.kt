@@ -93,14 +93,14 @@ class SmartDotEighteenUpgradesTest {
             val win = FloatingMiniApps.openFloatingNotes(appContext, fwm, testScope, Color.CYAN)!!
             val handleBar = win.rootView.findViewWithTag<View>("fw_bottom_handle_floating_notes")
             val handlePill = win.rootView.findViewWithTag<View>("fw_bottom_handle_pill_floating_notes")
-            assertNotNull("Thin 14dp bottom handle bar must exist", handleBar)
+            assertNotNull("24dp bottom handle bar must exist", handleBar)
             assertNotNull("Centered 40dp x 3dp pill indicator must exist", handlePill)
-            assertEquals(14, handleBar.layoutParams.height)
+            assertEquals(24, handleBar.layoutParams.height)
             assertEquals(40, handlePill.layoutParams.width)
             assertEquals(3, handlePill.layoutParams.height)
 
             val root = win.rootView as BottomEdgeSwipeLinearLayout
-            assertEquals(60f, root.bottomSwipeThresholdPx, 0.1f)
+            assertEquals(35f, root.bottomSwipeThresholdPx, 0.1f)
             val w = win.layoutParams.width.coerceAtLeast(300)
             val h = win.layoutParams.height.coerceAtLeast(380)
             root.measure(
@@ -137,13 +137,13 @@ class SmartDotEighteenUpgradesTest {
             root.dispatchTouchEvent(MotionEvent.obtain(100L, 125L, MotionEvent.ACTION_UP, maxW * 0.4f, maxH - 70f, 0))
             assertFalse("65px bottom swipe up must close window", fwm.hasWindow("floating_notes"))
 
-            // Floating Popup layout also has 14dp bottom handle + pill
+            // Floating Popup layout also has 24dp bottom handle + pill
             val popupView = LayoutInflater.from(appContext).inflate(R.layout.floating_popup_layout, null)
             val popupHandle = popupView.findViewById<View>(R.id.popup_bottom_handle)
             val popupPill = popupView.findViewById<View>(R.id.popup_bottom_handle_pill)
             assertNotNull(popupHandle)
             assertNotNull(popupPill)
-            assertEquals(14, popupHandle.layoutParams.height)
+            assertEquals(24, popupHandle.layoutParams.height)
             assertEquals(40, popupPill.layoutParams.width)
             assertEquals(3, popupPill.layoutParams.height)
         } finally {

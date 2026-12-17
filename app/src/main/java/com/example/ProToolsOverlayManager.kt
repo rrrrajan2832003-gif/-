@@ -211,10 +211,12 @@ class ProToolsOverlayManager(
             dp(160f),
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            setTitle("SmartDotAutoScroller")
         }
 
         pill.setOnTouchListener(createDragTouchListener(pill, lp))
@@ -290,7 +292,8 @@ class ProToolsOverlayManager(
         targetRing.addView(numberLabel)
 
         var baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         if (autoClickerPlaying) {
             baseFlags = baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
@@ -304,6 +307,7 @@ class ProToolsOverlayManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            setTitle("SmartDotAutoClickerTarget_$number")
         }
 
         targetRing.setOnTouchListener(
@@ -531,10 +535,12 @@ class ProToolsOverlayManager(
             dp(140f),
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            setTitle("SmartDotAutoClickerBar")
         }
 
         bar.setOnTouchListener(createDragTouchListener(bar, barLp))

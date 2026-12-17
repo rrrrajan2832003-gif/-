@@ -307,12 +307,11 @@ class SmartDotTenFixesTest {
     // -------------------------------------------------------------
 
     @Test
-    fun `ScreenRecorderManager retains active MediaProjection across stop and FloatingService reuses it without re-prompting`() {
+    fun `ScreenRecorderManager immediately releases MediaProjection on stop and FloatingService requests fresh consent without stale session`() {
         val manager = ScreenRecorderManager(appContext)
         assertFalse(manager.hasActiveProjection())
         assertFalse(manager.startRecordingWithExistingProjection(false))
 
-        // Inject a MediaProjection stub via Unsafe/field or reflection to verify lifecycle retention
         val unsafeCls = Class.forName("sun.misc.Unsafe")
         val theUnsafeField = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }
         val unsafe = theUnsafeField.get(null)
@@ -323,13 +322,12 @@ class SmartDotTenFixesTest {
             isAccessible = true
         }
         projField.set(manager, fakeProjection)
-        assertTrue("Cached MediaProjection should be active", manager.hasActiveProjection())
+        assertTrue("Active MediaProjection should be reported while live", manager.hasActiveProjection())
 
-        // stopRecording() keeps projection alive for subsequent fast starts
+        // stopRecording() must IMMEDIATELY stop & release MediaProjection so Android drops projection lock right away
         manager.stopRecording()
-        assertTrue("stopRecording must keep active MediaProjection session alive", manager.hasActiveProjection())
+        assertFalse("stopRecording must immediately release MediaProjection", manager.hasActiveProjection())
 
-        // Verify FloatingService reuses cached manager without starting ScreenRecordPermissionActivity again
         val service = Robolectric.buildService(FloatingService::class.java)
             .create()
             .startCommand(0, 1)
@@ -345,14 +343,13 @@ class SmartDotTenFixesTest {
             isAccessible = true
         }
         triggerRecord.invoke(service)
-        // Even after 120ms, it attempts reuse rather than unconditionally launching ScreenRecordPermissionActivity beforehand
-        assertNull(
-            "Should not immediately open permission consent activity before attempting existing projection reuse",
-            shadowApp.peekNextStartedActivity()
+        val nextIntent = shadowApp.peekNextStartedActivity()
+        assertNotNull(
+            "Subsequent recording after immediate projection release must prompt fresh permission cleanly",
+            nextIntent
         )
+        assertEquals(ScreenRecordPermissionActivity::class.java.name, nextIntent?.component?.className)
 
-        manager.releaseProjection()
-        assertFalse("releaseProjection must clear cached MediaProjection", manager.hasActiveProjection())
         service.stopSelf()
     }
 

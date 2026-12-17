@@ -158,7 +158,10 @@ class ScreenRecorderManager(
     }
 
     fun stopRecording(): Uri? {
-        if (!isRecording && mediaRecorder == null) return null
+        if (!isRecording && mediaRecorder == null) {
+            releaseProjection()
+            return null
+        }
         isRecording = false
 
         try {
@@ -166,8 +169,7 @@ class ScreenRecorderManager(
         } catch (e: Exception) {
             Log.w(TAG, "MediaRecorder stop warning", e)
         }
-        // Keep active MediaProjection alive for fast zero-prompt subsequent recordings
-        cleanupRecorderObjects(releaseProjection = false)
+        cleanupRecorderObjects(releaseProjection = true)
 
         val savedUri = tempOutputFile?.let { file ->
             if (file.exists() && file.length() > 0L) {
@@ -182,6 +184,12 @@ class ScreenRecorderManager(
         onRecordingStateChanged(false)
         onRecordingSaved(savedUri)
         return savedUri
+    }
+
+    fun releaseProjectionIfIdle() {
+        if (!isRecording) {
+            releaseProjection()
+        }
     }
 
     fun releaseProjection() {

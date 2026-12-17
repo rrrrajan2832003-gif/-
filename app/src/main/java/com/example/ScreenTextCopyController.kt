@@ -497,6 +497,12 @@ class ScreenTextCopyController(
             onCutoutCopyImageToClipboardClicked = { boxRect, viewW, viewH ->
                 copyCutoutImageToClipboard(boxRect, viewW, viewH)
             },
+            onMetaAiTextClicked = { text, question ->
+                openAiInFloatingBrowser("meta_ai", text, question, cutoutBitmap = null)
+            },
+            onCutoutMetaAiClicked = { boxRect, overlappingNodes, viewW, viewH, question ->
+                launchMetaAiCutout(boxRect, overlappingNodes, viewW, viewH, question)
+            },
             hideControlsUntilNodesReady = hideControlsUntilReady
         )
     }
@@ -517,6 +523,17 @@ class ScreenTextCopyController(
         when (providerId) {
             "chatgpt" -> {
                 FloatingMiniApps.openChatGptInBrowser(
+                    context = context,
+                    manager = fwm,
+                    accentColor = accent,
+                    text = textOrQuery,
+                    question = question,
+                    cutoutBitmap = cutoutBitmap,
+                    stackNewInstance = true
+                )
+            }
+            "meta_ai" -> {
+                FloatingMiniApps.openMetaAiInBrowser(
                     context = context,
                     manager = fwm,
                     accentColor = accent,
@@ -600,11 +617,12 @@ class ScreenTextCopyController(
     private fun translateHighlightedText(text: String, onTranslated: (String) -> Unit) {
         val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val targetLang = prefs.getString("translate_target_language", "Hindi") ?: "Hindi"
-        val preferOnline = prefs.getBoolean("translate_online_mode", true)
+        val helper = getOrCreateTranslateHelper()
+        val preferOnline = helper.shouldUseOnlineEngine(context)
 
         serviceScope.launch {
             val resultText = try {
-                getOrCreateTranslateHelper()
+                helper
                     .translateTextDetailed(
                         text = text,
                         targetLanguageName = targetLang,
@@ -1035,6 +1053,22 @@ class ScreenTextCopyController(
         try {
             // Never convert cutout image to OCR text for ChatGPT — upload the actual cutout bitmap
             openAiInFloatingBrowser("chatgpt", "", cleanQuestion, cropped)
+        } finally {
+            runCatching { if (cropped != null && !cropped.isRecycled) cropped.recycle() }
+        }
+    }
+
+    private fun launchMetaAiCutout(
+        boxRect: RectF,
+        overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
+        viewW: Int,
+        viewH: Int,
+        question: String = ""
+    ) {
+        val cleanQuestion = question.trim()
+        val cropped = cropCutoutBitmap(boxRect, viewW, viewH)
+        try {
+            openAiInFloatingBrowser("meta_ai", "", cleanQuestion, cropped)
         } finally {
             runCatching { if (cropped != null && !cropped.isRecycled) cropped.recycle() }
         }

@@ -1,5 +1,11 @@
 package com.example
 
+import android.content.Context
+import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import androidx.annotation.VisibleForTesting
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.languageid.LanguageIdentifier
@@ -15,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -23,6 +30,7 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -33,16 +41,8 @@ import kotlin.math.roundToInt
  * - Offline Fallback Mode (for explicit Offline Translate only): On-device Google ML Kit Translation.
  */
 class ScreenTranslateHelper(
-    private val languageIdClientFactory: () -> LanguageIdentifier = {
-        LanguageIdentification.getClient()
-    },
-    private val translatorFactory: (sourceCode: String, targetCode: String) -> Translator = { src, dst ->
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(src)
-            .setTargetLanguage(dst)
-            .build()
-        Translation.getClient(options)
-    },
+    private val languageIdClientFactory: () -> LanguageIdentifier = DEFAULT_LANGUAGE_ID_FACTORY,
+    private val translatorFactory: (sourceCode: String, targetCode: String) -> Translator = DEFAULT_TRANSLATOR_FACTORY,
     private val translateBlockFn: (suspend (sourceCode: String, targetCode: String, text: String, onDownloadStarted: () -> Unit) -> String)? = null,
     private val identifyLanguageFn: (suspend (text: String) -> String)? = null,
     private val onlineTranslateFn: (suspend (targetCode: String, text: String) -> Pair<String, String>?)? = null
@@ -60,9 +60,23 @@ class ScreenTranslateHelper(
         val result: TranslationResult
     )
 
-    private val languageIdentifier: LanguageIdentifier by lazy(languageIdClientFactory)
-    private val translators = ConcurrentHashMap<String, Translator>()
-    private val downloadedPairs = ConcurrentHashMap.newKeySet<String>()
+    data class AutoTranslateOutcome(
+        val result: TranslationResult,
+        val usedOnline: Boolean
+    )
+
+    data class UnifiedRegionTranslation(
+        val nodes: List<TranslatedNode>,
+        val combinedTranslatedText: String,
+        val targetLanguageTag: String,
+        val usedOnline: Boolean
+    )
+
+    private val usesDefaultLanguageIdFactory = (languageIdClientFactory === DEFAULT_LANGUAGE_ID_FACTORY)
+    private val usesDefaultTranslatorFactory = (translatorFactory === DEFAULT_TRANSLATOR_FACTORY)
+    private val instanceLanguageIdentifier: LanguageIdentifier by lazy(languageIdClientFactory)
+    private val instanceTranslators = ConcurrentHashMap<String, Translator>()
+    private val instanceDownloadedPairs = ConcurrentHashMap.newKeySet<String>()
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(4, TimeUnit.SECONDS)
@@ -70,6 +84,8 @@ class ScreenTranslateHelper(
             .callTimeout(6, TimeUnit.SECONDS)
             .build()
     }
+
+    internal fun hasCustomOnlineTranslator(): Boolean = onlineTranslateFn != null
 
     suspend fun translateSingleText(
         text: String,
@@ -109,10 +125,22 @@ class ScreenTranslateHelper(
             }
         }
 
+        val requestedTargetCode = resolveTargetLanguageCode(targetLanguageName)
+        val nonTranslatableTexts = uniqueTexts.filter { !hasTranslatableLetters(it) }
+        for (nonText in nonTranslatableTexts) {
+            cache[nonText] = TranslationResult(
+                originalText = nonText,
+                translatedText = nonText,
+                sourceLanguageTag = requestedTargetCode,
+                targetLanguageTag = requestedTargetCode
+            )
+        }
+        val translatableTexts = uniqueTexts.filter { hasTranslatableLetters(it) }
+
         if (preferOnline) {
-            // Translate all unique screen items concurrently for <1s total turnaround
-            val concurrencyGate = Semaphore(6)
-            uniqueTexts.map { unique ->
+            // Translate all unique screen items concurrently without triggering rate-limit bursts
+            val concurrencyGate = Semaphore(3)
+            translatableTexts.map { unique ->
                 async(Dispatchers.Default) {
                     concurrencyGate.withPermit {
                         val res = translateTextDetailed(
@@ -127,7 +155,7 @@ class ScreenTranslateHelper(
                 }
             }.awaitAll()
         } else {
-            for (unique in uniqueTexts) {
+            for (unique in translatableTexts) {
                 cache[unique] = translateTextDetailed(
                     text = unique,
                     targetLanguageName = targetLanguageName,
@@ -153,8 +181,8 @@ class ScreenTranslateHelper(
     ): TranslationResult = withContext(Dispatchers.Default) {
         val clean = text.trim()
         val requestedTargetCode = resolveTargetLanguageCode(targetLanguageName)
-        if (clean.isEmpty()) {
-            return@withContext TranslationResult("", "", requestedTargetCode, requestedTargetCode)
+        if (clean.isEmpty() || !hasTranslatableLetters(clean)) {
+            return@withContext TranslationResult(clean, clean, requestedTargetCode, requestedTargetCode)
         }
 
         // Fast primary path: instant online translation with zero model download wait
@@ -226,6 +254,51 @@ class ScreenTranslateHelper(
         )
     }
 
+    private fun executeGetTranslate(
+        url: String,
+        parser: (String) -> Pair<String, String>?
+    ): Pair<String, String>? {
+        return runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", CHROME_USER_AGENT)
+                .header("Accept", "application/json, text/plain, */*")
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                parser(body)
+            }
+        }.getOrNull()?.takeIf { it.first.isNotBlank() }
+    }
+
+    private fun executePostGtxTranslate(
+        targetCode: String,
+        cleanText: String
+    ): Pair<String, String>? {
+        return runCatching {
+            val formBody = FormBody.Builder()
+                .add("client", "gtx")
+                .add("sl", "auto")
+                .add("tl", targetCode)
+                .add("dt", "t")
+                .add("q", cleanText)
+                .build()
+            val request = Request.Builder()
+                .url(GTX_POST_BASE_URL)
+                .header("User-Agent", CHROME_USER_AGENT)
+                .header("Accept", "application/json, text/plain, */*")
+                .post(formBody)
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                parseGoogleFreeTranslateJson(body)
+            }
+        }.getOrNull()?.takeIf { it.first.isNotBlank() }
+    }
+
     private suspend fun performOnlineRequest(targetCode: String, text: String): Pair<String, String>? {
         onlineTranslateFn?.let { fn ->
             return fn(targetCode, text)
@@ -235,39 +308,38 @@ class ScreenTranslateHelper(
             val cleanText = text.trim()
             if (cleanText.isEmpty()) return@withContext null
 
-            // Primary: Official Google Translate Chrome-extension neural web engine endpoint
-            val primaryUrl = buildOfficialWebTranslateUrl(targetCode, cleanText)
-            val primaryResult = runCatching {
-                val request = Request.Builder()
-                    .url(primaryUrl)
-                    .header("User-Agent", CHROME_USER_AGENT)
-                    .get()
-                    .build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val body = response.body?.string() ?: return@use null
-                    parseClients5TranslateJson(body)
-                }
-            }.getOrNull()
-
-            if (primaryResult != null && primaryResult.first.isNotBlank()) {
-                return@withContext primaryResult
+            val isLargePayload = cleanText.length > 900 || cleanText.count { it == '\n' } >= 4
+            if (isLargePayload) {
+                executePostGtxTranslate(targetCode, cleanText)?.let { return@withContext it }
             }
 
-            // Fallback: Google Translate webapp single endpoint with Chrome User-Agent
-            val fallbackUrl = buildWebappFallbackTranslateUrl(targetCode, cleanText)
-            runCatching {
-                val request = Request.Builder()
-                    .url(fallbackUrl)
-                    .header("User-Agent", CHROME_USER_AGENT)
-                    .get()
-                    .build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val body = response.body?.string() ?: return@use null
-                    parseGoogleFreeTranslateJson(body)
-                }
-            }.getOrNull()
+            // Primary: Official Google Translate Chrome-extension neural web engine endpoint
+            executeGetTranslate(
+                url = buildOfficialWebTranslateUrl(targetCode, cleanText),
+                parser = ::parseClients5TranslateJson
+            )?.let { return@withContext it }
+
+            // Secondary: Google Translate open GTX endpoint (does not require tk= hash; supports GET + POST)
+            executeGetTranslate(
+                url = buildGtxTranslateUrl(targetCode, cleanText),
+                parser = ::parseGoogleFreeTranslateJson
+            )?.let { return@withContext it }
+
+            executePostGtxTranslate(targetCode, cleanText)?.let { return@withContext it }
+
+            // Tertiary: Google Translate webapp single endpoint with Chrome User-Agent
+            executeGetTranslate(
+                url = buildWebappFallbackTranslateUrl(targetCode, cleanText),
+                parser = ::parseGoogleFreeTranslateJson
+            )?.let { return@withContext it }
+
+            // Brief retry for transient HTTP 429 / connection jitter so online stays fast
+            kotlinx.coroutines.delay(150L)
+            executePostGtxTranslate(targetCode, cleanText)
+                ?: executeGetTranslate(
+                    url = buildOfficialWebTranslateUrl(targetCode, cleanText),
+                    parser = ::parseClients5TranslateJson
+                )
         }
     }
 
@@ -277,8 +349,16 @@ class ScreenTranslateHelper(
             TranslateLanguage.fromLanguageTag(custom)?.let { return it }
         }
 
+        // Fast unambiguous Unicode script detection avoids loading native LanguageIdentification unnecessarily
+        detectUnambiguousScriptCode(text)?.let { return it }
+
+        val identifier = if (usesDefaultLanguageIdFactory) {
+            getOrCreateSharedLanguageIdentifier()
+        } else {
+            instanceLanguageIdentifier
+        }
         val detectedTag = runCatching {
-            languageIdentifier.identifyLanguage(text).await()
+            identifier.identifyLanguage(text).await()
         }.getOrNull()
 
         if (!detectedTag.isNullOrBlank() && detectedTag != "und") {
@@ -308,6 +388,141 @@ class ScreenTranslateHelper(
     }
 
     /**
+     * Checks if Online Google Translate should be used for [context].
+     * Respects [testInternetAvailableOverride] first; when an online test lambda [onlineTranslateFn] is
+     * injected without an explicit offline override, uses online mode; otherwise checks live device internet.
+     */
+    internal fun shouldUseOnlineEngine(context: Context): Boolean {
+        testInternetAvailableOverride?.let { return it }
+        if (onlineTranslateFn != null) return true
+        return isInternetAvailable(context)
+    }
+
+    /**
+     * Auto-selects Online Google Translate (clients5.google.com) whenever internet is active,
+     * falling back to on-device Offline ML Kit ONLY when internet is OFF or online fails.
+     * Supports emails and mixed Latin+Devanagari strings without skipping or clipping.
+     */
+    suspend fun translateOnlineOrOffline(
+        context: Context,
+        text: String,
+        onModelDownloading: () -> Unit = {}
+    ): AutoTranslateOutcome? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val targetCode = resolveTargetLanguage(clean)
+        if (!hasTranslatableLetters(clean)) {
+            return AutoTranslateOutcome(
+                result = TranslationResult(
+                    originalText = clean,
+                    translatedText = clean,
+                    sourceLanguageTag = targetCode,
+                    targetLanguageTag = targetCode
+                ),
+                usedOnline = true
+            )
+        }
+        if (shouldUseOnlineEngine(context)) {
+            val onlinePair = runCatching {
+                performOnlineRequest(targetCode, clean)
+            }.getOrNull()
+            if (onlinePair != null && onlinePair.first.isNotBlank()) {
+                return AutoTranslateOutcome(
+                    result = TranslationResult(
+                        originalText = clean,
+                        translatedText = onlinePair.first.trim(),
+                        sourceLanguageTag = onlinePair.second.ifBlank { "auto" },
+                        targetLanguageTag = targetCode
+                    ),
+                    usedOnline = true
+                )
+            }
+        }
+
+        val targetName = if (targetCode == "en") "English" else "Hindi"
+        val offlineRes = runCatching {
+            translateTextDetailed(
+                text = clean,
+                targetLanguageName = targetName,
+                autoFlipIfSameAsTarget = false,
+                preferOnline = false,
+                onModelDownloading = onModelDownloading
+            )
+        }.getOrNull() ?: return null
+        return AutoTranslateOutcome(result = offlineRes, usedOnline = false)
+    }
+
+    /**
+     * Merges OCR lines inside a cropped image region into complete, natural sentences and translates
+     * them together as unified context (Online when connected; Offline ML Kit fallback when OFF).
+     */
+    suspend fun translateUnifiedRegion(
+        context: Context,
+        rawNodes: List<SmartDotAccessibilityService.ScreenTextNode>,
+        onModelDownloading: () -> Unit = {}
+    ): UnifiedRegionTranslation? {
+        val mergedNodes = mergeNodesIntoCompleteSentences(rawNodes)
+        if (mergedNodes.isEmpty()) return null
+
+        val joinedSource = mergedNodes.joinToString("\n") { it.text.trim() }
+        val useOnline = shouldUseOnlineEngine(context)
+        if (!hasTranslatableLetters(joinedSource)) {
+            val targetCode = resolveTargetLanguage(joinedSource)
+            val passThrough = mergedNodes.map { node ->
+                val clean = node.text.trim()
+                TranslatedNode(node, TranslationResult(clean, clean, targetCode, targetCode))
+            }
+            return UnifiedRegionTranslation(
+                nodes = passThrough,
+                combinedTranslatedText = joinedSource.trim(),
+                targetLanguageTag = targetCode,
+                usedOnline = useOnline
+            )
+        }
+
+        if (useOnline) {
+            val onlineBatch = translateLinesBatchOnlineOnly(mergedNodes)
+            if (onlineBatch.isNotEmpty()) {
+                val combined = onlineBatch.joinToString("\n\n") { it.result.translatedText.trim() }.trim()
+                val targetTag = onlineBatch.firstOrNull()?.result?.targetLanguageTag ?: "hi"
+                if (combined.isNotEmpty()) {
+                    return UnifiedRegionTranslation(
+                        nodes = onlineBatch,
+                        combinedTranslatedText = combined,
+                        targetLanguageTag = targetTag,
+                        usedOnline = true
+                    )
+                }
+            }
+        }
+
+        val targetCode = resolveTargetLanguage(joinedSource)
+        val targetName = if (targetCode == "en") "English" else "Hindi"
+        val offlineNodes = mergedNodes.map { node ->
+            val clean = node.text.trim()
+            val res = runCatching {
+                translateTextDetailed(
+                    text = clean,
+                    targetLanguageName = targetName,
+                    autoFlipIfSameAsTarget = false,
+                    preferOnline = false,
+                    onModelDownloading = onModelDownloading
+                )
+            }.getOrElse {
+                TranslationResult(clean, clean, "auto", targetCode)
+            }
+            TranslatedNode(node = node, result = res)
+        }
+        val combined = offlineNodes.joinToString("\n\n") { it.result.translatedText.trim() }.trim()
+        return UnifiedRegionTranslation(
+            nodes = offlineNodes,
+            combinedTranslatedText = combined,
+            targetLanguageTag = targetCode,
+            usedOnline = false
+        )
+    }
+
+    /**
      * Online-only single-text translation via translate.googleapis.com/translate_a/single.
      * Never invokes ML Kit offline Translation.getClient(...).
      */
@@ -315,6 +530,9 @@ class ScreenTranslateHelper(
         val clean = text.trim()
         if (clean.isEmpty()) return null
         val targetCode = resolveTargetLanguage(clean)
+        if (!hasTranslatableLetters(clean)) {
+            return TranslationResult(clean, clean, targetCode, targetCode)
+        }
         val onlinePair = runCatching {
             performOnlineRequest(targetCode, clean)
         }.getOrNull() ?: return null
@@ -418,30 +636,88 @@ class ScreenTranslateHelper(
         }
 
         val pairKey = "$sourceCode->$targetCode"
-        val translator = translators.getOrPut(pairKey) {
+        val activeTranslators = if (usesDefaultTranslatorFactory) sharedTranslators else instanceTranslators
+        val activeDownloaded = if (usesDefaultTranslatorFactory) sharedDownloadedPairs else instanceDownloadedPairs
+        val translator = activeTranslators.getOrPut(pairKey) {
             translatorFactory(sourceCode, targetCode)
         }
 
-        if (!downloadedPairs.contains(pairKey)) {
+        if (!activeDownloaded.contains(pairKey)) {
             onModelDownloading()
             val conditions = DownloadConditions.Builder().build()
             translator.downloadModelIfNeeded(conditions).await()
-            downloadedPairs.add(pairKey)
+            activeDownloaded.add(pairKey)
         }
 
         return translator.translate(text).await()
     }
 
     fun close() {
-        runCatching { languageIdentifier.close() }
-        for (translator in translators.values) {
-            runCatching { translator.close() }
+        if (!usesDefaultLanguageIdFactory) {
+            runCatching { instanceLanguageIdentifier.close() }
         }
-        translators.clear()
-        downloadedPairs.clear()
+        if (!usesDefaultTranslatorFactory) {
+            for (translator in instanceTranslators.values) {
+                runCatching { translator.close() }
+            }
+            instanceTranslators.clear()
+            instanceDownloadedPairs.clear()
+        }
     }
 
     companion object {
+        private val DEFAULT_LANGUAGE_ID_FACTORY: () -> LanguageIdentifier = {
+            LanguageIdentification.getClient()
+        }
+        private val DEFAULT_TRANSLATOR_FACTORY: (sourceCode: String, targetCode: String) -> Translator = { src, dst ->
+            val options = TranslatorOptions.Builder()
+                .setSourceLanguage(src)
+                .setTargetLanguage(dst)
+                .build()
+            Translation.getClient(options)
+        }
+        private val sharedTranslators = ConcurrentHashMap<String, Translator>()
+        private val sharedDownloadedPairs = ConcurrentHashMap.newKeySet<String>()
+        @Volatile
+        private var sharedLanguageIdentifier: LanguageIdentifier? = null
+
+        private fun getOrCreateSharedLanguageIdentifier(): LanguageIdentifier {
+            return sharedLanguageIdentifier ?: synchronized(this) {
+                sharedLanguageIdentifier ?: DEFAULT_LANGUAGE_ID_FACTORY().also {
+                    sharedLanguageIdentifier = it
+                }
+            }
+        }
+
+        fun closeShared() {
+            synchronized(this) {
+                runCatching { sharedLanguageIdentifier?.close() }
+                sharedLanguageIdentifier = null
+                for (translator in sharedTranslators.values) {
+                    runCatching { translator.close() }
+                }
+                sharedTranslators.clear()
+                sharedDownloadedPairs.clear()
+            }
+        }
+
+        fun hasTranslatableLetters(text: String): Boolean = text.any { it.isLetter() }
+
+        private fun detectUnambiguousScriptCode(text: String): String? {
+            return when {
+                text.any { it in '\u0900'..'\u097F' } -> TranslateLanguage.HINDI
+                text.any { it in '\u0980'..'\u09FF' } -> TranslateLanguage.BENGALI
+                text.any { it in '\u0B80'..'\u0BFF' } -> TranslateLanguage.TAMIL
+                text.any { it in '\u0C00'..'\u0C7F' } -> TranslateLanguage.TELUGU
+                text.any { it in '\u0A80'..'\u0AFF' } -> TranslateLanguage.GUJARATI
+                text.any { it in '\uAC00'..'\uD7AF' } -> TranslateLanguage.KOREAN
+                text.any { it in '\u3040'..'\u30FF' } -> TranslateLanguage.JAPANESE
+                text.any { it in '\u4E00'..'\u9FFF' } -> TranslateLanguage.CHINESE
+                text.any { it in '\u0400'..'\u04FF' } -> TranslateLanguage.RUSSIAN
+                else -> null
+            }
+        }
+
         val SUPPORTED_LANGUAGES = listOf(
             "Hindi",
             "English",
@@ -466,9 +742,17 @@ class ScreenTranslateHelper(
         private const val CHROME_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
+        private const val GTX_POST_BASE_URL =
+            "https://translate.googleapis.com/translate_a/single"
+
         fun buildOfficialWebTranslateUrl(targetCode: String, text: String): String {
             val encoded = URLEncoder.encode(text, "UTF-8")
             return "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=$targetCode&q=$encoded"
+        }
+
+        fun buildGtxTranslateUrl(targetCode: String, text: String): String {
+            val encoded = URLEncoder.encode(text, "UTF-8")
+            return "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetCode&dt=t&q=$encoded"
         }
 
         fun buildWebappFallbackTranslateUrl(targetCode: String, text: String): String {
@@ -476,18 +760,141 @@ class ScreenTranslateHelper(
             return "https://translate.googleapis.com/translate_a/single?client=webapp&sl=auto&tl=$targetCode&dt=t&q=$encoded"
         }
 
+        @VisibleForTesting
+        internal var testInternetAvailableOverride: Boolean? = null
+
+        fun isInternetAvailable(context: Context): Boolean {
+            testInternetAvailableOverride?.let { return it }
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val network = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(network) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        }
+
+        /**
+         * Merges broken OCR lines / horizontal line fragments within the same paragraph into
+         * complete, natural unbroken sentences so Google Translate translates full context accurately.
+         */
+        fun mergeNodesIntoCompleteSentences(
+            nodes: List<SmartDotAccessibilityService.ScreenTextNode>
+        ): List<SmartDotAccessibilityService.ScreenTextNode> {
+            val valid = nodes.mapNotNull { node ->
+                val clean = node.text.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+                if (clean.isEmpty()) null else node.copy(text = clean)
+            }
+            if (valid.size <= 1) return valid
+
+            val sorted = valid.sortedWith { a, b ->
+                val rowDiff = a.boundsInScreen.top - b.boundsInScreen.top
+                if (abs(rowDiff) > 14) rowDiff else a.boundsInScreen.left - b.boundsInScreen.left
+            }
+
+            // Pass 1: Merge horizontal fragments lying on the same visual line
+            val rowMerged = ArrayList<SmartDotAccessibilityService.ScreenTextNode>(sorted.size)
+            for (node in sorted) {
+                val prev = rowMerged.lastOrNull()
+                if (prev != null) {
+                    val prevR = prev.boundsInScreen
+                    val curR = node.boundsInScreen
+                    val minH = minOf(prevR.height(), curR.height()).coerceAtLeast(8).toFloat()
+                    val avgH = ((prevR.height().coerceAtLeast(8) + curR.height().coerceAtLeast(8)) * 0.5f)
+                    val vertOverlap = (minOf(prevR.bottom, curR.bottom) - maxOf(prevR.top, curR.top)).toFloat()
+                    val horizGap = curR.left - prevR.right
+                    val sameRow = (vertOverlap / minH) >= 0.45f && horizGap >= -minH && horizGap <= avgH * 2.2f
+                    if (sameRow) {
+                        val union = Rect(prevR).apply { union(curR) }
+                        rowMerged[rowMerged.lastIndex] = prev.copy(
+                            text = "${prev.text} ${node.text}".replace(Regex("\\s+"), " ").trim(),
+                            boundsInScreen = union
+                        )
+                        continue
+                    }
+                }
+                rowMerged.add(node)
+            }
+
+            if (rowMerged.size <= 1) return rowMerged
+
+            // Pass 2: Merge wrapped vertical lines belonging to the same sentence / paragraph
+            val out = ArrayList<SmartDotAccessibilityService.ScreenTextNode>()
+            var curText = rowMerged[0].text
+            var curRect = Rect(rowMerged[0].boundsInScreen)
+            var lastLineRect = rowMerged[0].boundsInScreen
+
+            for (i in 1 until rowMerged.size) {
+                val next = rowMerged[i]
+                val nextRect = next.boundsInScreen
+                val avgLineH = ((lastLineRect.height().coerceAtLeast(12) + nextRect.height().coerceAtLeast(12)) * 0.5f)
+                val verticalGap = nextRect.top - lastLineRect.bottom
+                val horizontalOverlap = minOf(curRect.right, nextRect.right) - maxOf(curRect.left, nextRect.left)
+                val alignedColumn = horizontalOverlap > 0 ||
+                    abs(nextRect.left - curRect.left) <= avgLineH * 2.8f ||
+                    abs(nextRect.centerX() - curRect.centerX()) <= avgLineH * 3.2f
+                val endsTerminal = curText.isNotEmpty() && curText.last() in charArrayOf('.', '!', '?', '।', ':', ';')
+                val allowedGap = if (!endsTerminal && horizontalOverlap > 0) {
+                    maxOf(avgLineH * 1.05f, 22f)
+                } else {
+                    maxOf(avgLineH * 0.85f, 18f)
+                }
+                val shouldMerge = verticalGap >= -(avgLineH * 0.45f) &&
+                    verticalGap <= allowedGap &&
+                    alignedColumn
+
+                if (shouldMerge) {
+                    curText = "$curText ${next.text}".replace(Regex("\\s+"), " ").trim()
+                    curRect.union(nextRect)
+                    lastLineRect = nextRect
+                } else {
+                    out.add(
+                        SmartDotAccessibilityService.ScreenTextNode(
+                            id = out.size,
+                            text = curText,
+                            boundsInScreen = Rect(curRect),
+                            hasVisibleText = true
+                        )
+                    )
+                    curText = next.text
+                    curRect = Rect(nextRect)
+                    lastLineRect = nextRect
+                }
+            }
+            out.add(
+                SmartDotAccessibilityService.ScreenTextNode(
+                    id = out.size,
+                    text = curText,
+                    boundsInScreen = Rect(curRect),
+                    hasVisibleText = true
+                )
+            )
+            return out
+        }
+
         /**
          * Smart bi-directional auto-language detection:
-         * - Checks if the input text contains Devanagari characters (\u0900..\u097F).
-         * - If Devanagari (Hindi) characters are present, returns "en" (English).
-         * - Otherwise (English or any other language), returns "hi" (Hindi).
+         * - Counts Devanagari characters (\u0900..\u097F) vs total alphabetic letters (including Latin emails/URLs).
+         * - Returns "en" ONLY when Devanagari makes up >= 40% of alphabetic characters.
+         * - Otherwise (emails like ssksuraj2003@gmail.com, English, or other scripts) returns "hi" (Hindi).
          */
         fun resolveTargetLanguage(text: String): String {
-            return if (text.any { it in '\u0900'..'\u097F' }) {
-                "en"
-            } else {
-                "hi"
+            var devanagariCount = 0
+            var letterCount = 0
+            for (ch in text) {
+                if (ch in '\u0900'..'\u097F') {
+                    devanagariCount++
+                    letterCount++
+                } else if (ch.isLetter()) {
+                    letterCount++
+                }
             }
+            if (letterCount == 0 || devanagariCount == 0) return "hi"
+            val devanagariRatio = devanagariCount.toFloat() / letterCount.toFloat()
+            return if (devanagariRatio >= 0.40f) "en" else "hi"
         }
 
         fun parseClients5TranslateJson(jsonBody: String): Pair<String, String>? {

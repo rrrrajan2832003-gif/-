@@ -872,15 +872,227 @@ object FloatingMiniApps {
                 }
                 vp.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
                 var styleId = '__smartDotWaMobileCss';
-                if (!document.getElementById(styleId)) {
-                    var style = document.createElement('style');
+                var style = document.getElementById(styleId);
+                if (!style) {
+                    style = document.createElement('style');
                     style.id = styleId;
-                    style.textContent = 'html, body, #app, #main, [role="application"], [data-testid="chat-list"], [data-testid="conversation-panel-wrapper"] { max-width: 100vw !important; min-width: 0 !important; overflow-x: hidden !important; box-sizing: border-box !important; } body > div, #app > div { max-width: 100vw !important; min-width: 0 !important; overflow-x: hidden !important; }';
                     (document.head || document.documentElement).appendChild(style);
                 }
+                style.textContent =
+                    'html, body, #app, #app > div, [role="application"], .app-wrapper-web, .app-wrapper-web > div { width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; top: 0 !important; height: 100% !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; touch-action: pan-y !important; box-sizing: border-box !important; } ' +
+                    '[data-testid="chat-list"], [data-testid="conversation-panel-wrapper"] { max-width: 100vw !important; min-width: 0 !important; overflow-x: hidden !important; box-sizing: border-box !important; } ' +
+                    '[data-testid="cell-frame-title"], [data-testid="last-msg-status"], [data-testid="msg-container"] .copyable-text, ._ak8q, ._ak8k, ._ao3e, p, span.selectable-text { font-size: 15px !important; line-height: 1.4 !important; } ' +
+                    'html[data-sd-wa-pane="list"] [data-sd-wa-col="list"] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 100vw !important; flex: 1 0 100vw !important; } ' +
+                    'html[data-sd-wa-pane="list"] [data-sd-wa-col="main"], html[data-sd-wa-pane="list"] [data-sd-wa-col="intro"] { display: none !important; width: 0 !important; min-width: 0 !important; } ' +
+                    'html[data-sd-wa-pane="chat"] [data-sd-wa-col="list"], html[data-sd-wa-pane="chat"] [data-sd-wa-col="intro"] { display: none !important; width: 0 !important; min-width: 0 !important; } ' +
+                    'html[data-sd-wa-pane="chat"] [data-sd-wa-col="main"] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 100vw !important; flex: 1 0 100vw !important; } ' +
+                    '#__sdWaMobileBackBtn { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 34px !important; height: 34px !important; min-width: 34px !important; border: none !important; border-radius: 50% !important; background: transparent !important; color: inherit !important; font-size: 20px !important; font-weight: 700 !important; cursor: pointer !important; margin-right: 6px !important; padding: 0 !important; }';
+
+                var root = document.documentElement;
+                if (!root.getAttribute('data-sd-wa-pane')) {
+                    root.setAttribute('data-sd-wa-pane', 'list');
+                }
+
+                function resolveColumnInSplit(el, splitContainer) {
+                    var cur = el;
+                    while (cur && cur.parentElement && cur.parentElement !== splitContainer) {
+                        cur = cur.parentElement;
+                    }
+                    return (cur && cur.parentElement === splitContainer) ? cur : el;
+                }
+
+                function syncSinglePaneLayout() {
+                    try {
+                        var side = document.getElementById('side') ||
+                            document.querySelector('[data-testid="chat-list"]') ||
+                            document.querySelector('[aria-label*="Chat list"]');
+                        var main = document.getElementById('main') ||
+                            document.querySelector('[data-testid="conversation-panel-wrapper"]');
+                        if (!side) return;
+
+                        var listCol = side.parentElement;
+                        if (side.id === 'side' && side.parentElement) {
+                            listCol = side.parentElement;
+                        }
+                        var mainCol = main ? (main.parentElement || main) : null;
+                        if (listCol && mainCol) {
+                            var anc = listCol;
+                            while (anc && anc.parentElement && !anc.parentElement.contains(main)) {
+                                anc = anc.parentElement;
+                            }
+                            if (anc && anc.parentElement) {
+                                var split = anc.parentElement;
+                                listCol = resolveColumnInSplit(side, split);
+                                mainCol = resolveColumnInSplit(main, split);
+                                var children = split.children;
+                                for (var i = 0; i < children.length; i++) {
+                                    var ch = children[i];
+                                    if (ch === listCol) {
+                                        ch.setAttribute('data-sd-wa-col', 'list');
+                                    } else if (mainCol && ch === mainCol) {
+                                        ch.setAttribute('data-sd-wa-col', 'main');
+                                    } else if (ch !== listCol && (!main || !ch.contains(main))) {
+                                        if (ch.querySelector('[data-testid="chat-list"], #side, nav, header') === null ||
+                                            ch.querySelector('[data-testid*="intro"], h1') !== null) {
+                                            ch.setAttribute('data-sd-wa-col', 'intro');
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if (side.parentElement) side.parentElement.setAttribute('data-sd-wa-col', 'list');
+                        }
+
+                        if (!main) {
+                            root.setAttribute('data-sd-wa-pane', 'list');
+                        } else {
+                            var header = main.querySelector('header');
+                            if (header && !document.getElementById('__sdWaMobileBackBtn')) {
+                                var btn = document.createElement('button');
+                                btn.id = '__sdWaMobileBackBtn';
+                                btn.type = 'button';
+                                btn.setAttribute('aria-label', 'Back to chats');
+                                btn.textContent = '\u2190';
+                                btn.addEventListener('click', function(ev) {
+                                    ev.stopPropagation();
+                                    root.setAttribute('data-sd-wa-pane', 'list');
+                                }, true);
+                                header.insertBefore(btn, header.firstChild);
+                            }
+                        }
+                    } catch (_) {}
+                }
+
+                window.__smartDotWaGoBackToList = function() {
+                    if (root.getAttribute('data-sd-wa-pane') === 'chat') {
+                        root.setAttribute('data-sd-wa-pane', 'list');
+                        return 'list';
+                    }
+                    return 'at_list';
+                };
+
+                if (!window.__smartDotWaPaneControllerInstalled) {
+                    window.__smartDotWaPaneControllerInstalled = true;
+                    document.addEventListener('click', function(e) {
+                        var t = e.target;
+                        if (!t || !t.closest) return;
+                        if (t.closest('#__sdWaMobileBackBtn')) return;
+                        var chatItem = t.closest('[data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"]');
+                        if (chatItem) {
+                            root.setAttribute('data-sd-wa-pane', 'chat');
+                            setTimeout(syncSinglePaneLayout, 60);
+                            setTimeout(syncSinglePaneLayout, 220);
+                        }
+                    }, true);
+
+                    var obsTimer = null;
+                    new MutationObserver(function() {
+                        if (obsTimer) return;
+                        obsTimer = setTimeout(function() {
+                            obsTimer = null;
+                            syncSinglePaneLayout();
+                        }, 80);
+                    }).observe(document.documentElement || document.body, {
+                        childList: true,
+                        subtree: true
+                    });
+                }
+
+                syncSinglePaneLayout();
+                setTimeout(syncSinglePaneLayout, 350);
             } catch (_) {}
         })();
     """
+
+    internal const val CHATGPT_MOBILE_LOCK_JS = """
+        (function() {
+            try {
+                var STYLE_ID = '__smartDotChatGptMobileCss';
+                var CSS_TEXT =
+                    'html { font-size: 21px !important; -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; } ' +
+                    'html, body { overflow-x: hidden !important; max-width: 100% !important; width: 100% !important; touch-action: pan-y !important; box-sizing: border-box !important; } ' +
+                    'body, main, article, p, li, span, div[data-message-author-role], textarea, #prompt-textarea { font-size: 18px !important; line-height: 1.55 !important; } ' +
+                    'body > div, #__next, main { max-width: 100% !important; min-width: 0 !important; overflow-x: hidden !important; }';
+                function applyChatGptMobileOverride() {
+                    var parent = document.head || document.documentElement;
+                    if (!parent) return;
+                    var vp = document.querySelector('meta[name="viewport"]');
+                    if (!vp) {
+                        vp = document.createElement('meta');
+                        vp.name = 'viewport';
+                        parent.appendChild(vp);
+                    }
+                    var targetVp = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+                    if (vp.content !== targetVp) {
+                        vp.content = targetVp;
+                    }
+                    var style = document.getElementById(STYLE_ID);
+                    if (!style) {
+                        style = document.createElement('style');
+                        style.id = STYLE_ID;
+                        parent.appendChild(style);
+                    } else if (parent.lastElementChild !== style) {
+                        parent.appendChild(style);
+                    }
+                    if (style.textContent !== CSS_TEXT) {
+                        style.textContent = CSS_TEXT;
+                    }
+                    if (document.documentElement) {
+                        document.documentElement.style.setProperty('font-size', '21px', 'important');
+                        document.documentElement.style.setProperty('overflow-x', 'hidden', 'important');
+                        document.documentElement.style.setProperty('max-width', '100%', 'important');
+                    }
+                }
+                applyChatGptMobileOverride();
+                if (!window.__smartDotChatGptObserver && typeof MutationObserver === 'function') {
+                    var rootTarget = document.documentElement || document.body;
+                    if (rootTarget) {
+                        var scheduled = false;
+                        var obs = new MutationObserver(function() {
+                            if (scheduled) return;
+                            scheduled = true;
+                            setTimeout(function() {
+                                scheduled = false;
+                                applyChatGptMobileOverride();
+                            }, 60);
+                        });
+                        obs.observe(rootTarget, { childList: true, subtree: true });
+                        window.__smartDotChatGptObserver = obs;
+                    }
+                }
+                setTimeout(applyChatGptMobileOverride, 350);
+                setTimeout(applyChatGptMobileOverride, 1200);
+            } catch (_) {}
+        })();
+    """
+
+    internal fun isChatGptUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        return clean.contains("chatgpt.com", ignoreCase = true) ||
+            clean.contains("chat.openai.com", ignoreCase = true)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    internal fun configureChatGptWebViewSettings(webView: WebView, desktopMode: Boolean = false) {
+        configureWebViewCommon(webView.context, webView, desktopMode = desktopMode)
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            databaseEnabled = true
+            userAgentString = if (desktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
+            textZoom = 145
+            useWideViewPort = false
+            loadWithOverviewMode = false
+            setSupportZoom(desktopMode)
+            builtInZoomControls = desktopMode
+            displayZoomControls = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+        webView.isHorizontalScrollBarEnabled = desktopMode
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        webView.setInitialScale(if (desktopMode) 65 else 100)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun configureWhatsAppWebViewSettings(webView: WebView, desktopMode: Boolean = false) {
@@ -891,16 +1103,18 @@ object FloatingMiniApps {
             @Suppress("DEPRECATION")
             databaseEnabled = true
             // Keep Chrome desktop UA so web.whatsapp.com serves WhatsApp Web instead of the Android download page,
-            // while viewport + CSS adapt layout to mobile floating width with zero horizontal scrolling.
+            // while viewport + CSS adapt layout to single-pane mobile floating width with readable large text.
             userAgentString = WHATSAPP_CHROME_DESKTOP_UA
+            textZoom = 125
             useWideViewPort = desktopMode
             loadWithOverviewMode = desktopMode
-            setSupportZoom(true)
-            builtInZoomControls = true
+            setSupportZoom(desktopMode)
+            builtInZoomControls = desktopMode
             displayZoomControls = false
             cacheMode = WebSettings.LOAD_DEFAULT
         }
         webView.isHorizontalScrollBarEnabled = desktopMode
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
         webView.setInitialScale(if (desktopMode) 65 else 100)
     }
 
@@ -1546,7 +1760,7 @@ object FloatingMiniApps {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(Color.parseColor("#161822"))
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                setPadding(dp(context, 4f), dp(context, 4f), dp(context, 4f), 0)
+                setPadding(0, 0, 0, 0)
             }
 
             val prefs = context.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
@@ -1772,10 +1986,13 @@ object FloatingMiniApps {
                 val normalized = normalizeBrowserInput(rawUrl)
                 val isMetaDest = normalized.contains("meta.ai", ignoreCase = true) ||
                     normalized.contains("meta.com", ignoreCase = true)
+                val isChatGptDest = isChatGptUrl(normalized)
                 val dest = if (isProxyModeEnabled) wrapUrlWithWebProxy(normalized) else normalized
                 val activeTab = tabs.getOrNull(activeTabIdx) ?: return
                 if (isMetaDest) {
                     configureMetaAiWebViewSettings(activeTab.webView)
+                } else if (isChatGptDest) {
+                    configureChatGptWebViewSettings(activeTab.webView, desktopMode = isDesktopMode)
                 }
                 allowProgressBar = showProgress
                 if (showProgress) {
@@ -2246,7 +2463,12 @@ object FloatingMiniApps {
                             ) {
                                 isDesktopMode = !isDesktopMode
                                 tabs.forEach { tab ->
-                                    tab.webView.settings.userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
+                                    val tabUrl = tab.webView.url ?: tab.lastUrl
+                                    if (isChatGptUrl(tabUrl)) {
+                                        configureChatGptWebViewSettings(tab.webView, desktopMode = isDesktopMode)
+                                    } else {
+                                        tab.webView.settings.userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
+                                    }
                                 }
                                 tabs.getOrNull(activeTabIdx)?.webView?.reload()
                                 refreshMenuItems()
@@ -2435,6 +2657,8 @@ object FloatingMiniApps {
 
             if (isMetaAiStart) {
                 configureMetaAiWebViewSettings(firstWebView)
+            } else if (isChatGptUrl(startUrl)) {
+                configureChatGptWebViewSettings(firstWebView, desktopMode = isDesktopMode)
             }
             applyIncognitoWebSettings(context, firstWebView, isIncognitoMode)
 
@@ -2907,6 +3131,12 @@ object FloatingMiniApps {
             }
 
             managed.onBackPressed = {
+                if (isWhatsApp && !isDesktopMode) {
+                    webView.evaluateJavascript(
+                        "window.__smartDotWaGoBackToList ? window.__smartDotWaGoBackToList() : 'none'",
+                        null
+                    )
+                }
                 if (webView.canGoBack()) {
                     webView.goBack()
                     true
@@ -3158,6 +3388,52 @@ object FloatingMiniApps {
             preloadImageUri = imageUri,
             preloadImageBase64 = imageBase64,
             preloadPromptText = cleanQuestion,
+            stackNewInstance = stackNewInstance
+        )
+    }
+
+    fun openMetaAiInBrowser(
+        context: Context,
+        manager: FloatingWindowManager,
+        accentColor: Int,
+        text: String,
+        question: String = "",
+        cutoutBitmap: Bitmap? = null,
+        stackNewInstance: Boolean = false
+    ): FloatingWindowManager.ManagedWindow? {
+        val cleanQuestion = question.trim()
+        val combinedPrompt = SelectionToolbarHelper.combineQuestionWithText(cleanQuestion, text)
+        val imageUri = cutoutBitmap?.let { bmp ->
+            SelectionToolbarHelper.writeCutoutToCacheUri(context, bmp, fileName = "cutout.png")
+        }
+        val imageBase64 = cutoutBitmap?.let { bmp ->
+            encodeBitmapToPngBase64(bmp)
+        }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (imageUri != null) {
+            runCatching {
+                cm?.setPrimaryClip(ClipData.newUri(context.contentResolver, "Cutout Image", imageUri))
+            }
+        } else if (combinedPrompt.isNotEmpty()) {
+            runCatching {
+                cm?.setPrimaryClip(ClipData.newPlainText("SmartDot AI Query", combinedPrompt))
+            }
+        }
+        val promptToInject = if (imageUri != null || !imageBase64.isNullOrBlank()) {
+            cleanQuestion
+        } else {
+            combinedPrompt
+        }
+        return openFloatingBrowser(
+            context = context,
+            manager = manager,
+            accentColor = accentColor,
+            initialUrl = META_AI_URL,
+            navigateIfOpen = !stackNewInstance,
+            preloadImageUri = imageUri,
+            preloadImageBase64 = imageBase64,
+            preloadPromptText = promptToInject,
+            configureForMetaAi = true,
             stackNewInstance = stackNewInstance
         )
     }
@@ -3482,6 +3758,50 @@ object FloatingMiniApps {
             setTimeout(tryAutoSend, 30);
         };
     """
+
+    internal fun aiMenuIdIsChatGpt(aiModeId: String?): Boolean =
+        aiModeId.equals("chatgpt", ignoreCase = true)
+
+    internal fun getTextPromptFillAndSendScript(promptText: String): String {
+        val safePrompt = JSONObject.quote(promptText.trim())
+        return """
+            (function() {
+                var txt = $safePrompt;
+                if (!txt) return 'empty';
+                if (window.__smartDotTextPromptInjected === txt) return 'already';
+                $AUTO_SEND_WATCHER_FN_JS
+                var inputEl = document.querySelector(
+                    'textarea#prompt-textarea, textarea[name="q"], textarea[aria-label*="Ask" i], textarea[placeholder*="Ask" i], textarea[placeholder*="Message" i], div[contenteditable="true"][role="textbox"], div[contenteditable="true"], [role="textbox"], textarea'
+                );
+                if (!inputEl) return 'waiting_input';
+                window.__smartDotTextPromptInjected = txt;
+                try { inputEl.focus(); } catch (_) {}
+                if (inputEl.tagName === 'TEXTAREA' || inputEl.tagName === 'INPUT') {
+                    var proto = inputEl.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                    var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                    if (desc && desc.set) {
+                        desc.set.call(inputEl, txt);
+                    } else {
+                        inputEl.value = txt;
+                    }
+                    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+                } else {
+                    inputEl.textContent = txt;
+                    inputEl.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: txt }));
+                    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                window.__smartDotAutoSent = false;
+                window.__smartDotAutoSendScheduled = false;
+                setTimeout(function() {
+                    if (typeof window.__smartDotStartAutoSendWatcher === 'function') {
+                        window.__smartDotStartAutoSendWatcher();
+                    }
+                }, 120);
+                return 'injected_text';
+            })();
+        """.trimIndent()
+    }
 
     internal fun getPostUploadAutoSendScript(): String = """
         (function() {
@@ -3994,6 +4314,10 @@ object FloatingMiniApps {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     onProgressChanged(15)
+                    if (view != null && !desktopMode && isChatGptUrl(url)) {
+                        configureChatGptWebViewSettings(view, desktopMode = false)
+                        view.evaluateJavascript(CHATGPT_MOBILE_LOCK_JS, null)
+                    }
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -4028,6 +4352,11 @@ object FloatingMiniApps {
                         runCatching { CookieManager.getInstance().flush() }
                     }
                     view?.evaluateJavascript(CLIPBOARD_PASTE_LISTENER_JS, null)
+                    if (view != null && !desktopMode && isChatGptUrl(url)) {
+                        configureChatGptWebViewSettings(view, desktopMode = false)
+                        view.evaluateJavascript(CHATGPT_MOBILE_LOCK_JS, null)
+                        view.postDelayed({ view.evaluateJavascript(CHATGPT_MOBILE_LOCK_JS, null) }, 500L)
+                    }
                     if (isAdBlockEnabled() && view != null && url?.contains("youtube.com", ignoreCase = true) == true) {
                         view.evaluateJavascript(YOUTUBE_AD_SKIP_JS, null)
                     }
@@ -4069,6 +4398,23 @@ object FloatingMiniApps {
                                 }
                             }
                         }, 1800L)
+                    } else if (prompt.isNotBlank() && view != null && (isMetaAiMode || url?.contains("meta.ai", ignoreCase = true) == true)) {
+                        val textJs = getTextPromptFillAndSendScript(prompt)
+                        view.evaluateJavascript(textJs) { res ->
+                            if (res?.contains("injected") == true) {
+                                pendingBrowserUploadPromptText = null
+                            }
+                        }
+                        view.postDelayed({
+                            val retryPrompt = pendingBrowserUploadPromptText.orEmpty()
+                            if (retryPrompt.isNotBlank()) {
+                                view.evaluateJavascript(getTextPromptFillAndSendScript(retryPrompt)) { r ->
+                                    if (r?.contains("injected") == true) {
+                                        pendingBrowserUploadPromptText = null
+                                    }
+                                }
+                            }
+                        }, 900L)
                     } else if (pendingBrowserUploadImageUri != null && view != null) {
                         val js = getAutoUploadTriggerScript()
                         view.evaluateJavascript(js, null)
@@ -7352,16 +7698,33 @@ object FloatingMiniApps {
                 tag = "fw_ai_webview_$aiModeId"
                 setBackgroundColor(Color.WHITE)
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                configureWebViewCommon(context, this, desktopMode = false)
+                if (aiMenuIdIsChatGpt(aiModeId)) {
+                    configureChatGptWebViewSettings(this, desktopMode = false)
+                } else {
+                    configureWebViewCommon(context, this, desktopMode = false)
+                }
                 applyIncognitoWebSettings(context, this, isIncognitoMode)
                 addJavascriptInterface(ClipboardImageBridge(context), "SmartDotClipboardBridge")
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        if (view != null && !isDesktopMode && (aiMenuIdIsChatGpt(aiModeId) || isChatGptUrl(url))) {
+                            configureChatGptWebViewSettings(view, desktopMode = false)
+                            view.evaluateJavascript(CHATGPT_MOBILE_LOCK_JS, null)
+                        }
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (!isBrowserIncognitoEnabled(context)) {
                             runCatching { CookieManager.getInstance().flush() }
                         }
                         view?.evaluateJavascript(CLIPBOARD_PASTE_LISTENER_JS, null)
+                        if (view != null && !isDesktopMode && (aiMenuIdIsChatGpt(aiModeId) || isChatGptUrl(url))) {
+                            configureChatGptWebViewSettings(view, desktopMode = false)
+                            view.evaluateJavascript(CHATGPT_MOBILE_LOCK_JS, null)
+                            view.postDelayed({ view.evaluateJavascript(CHATGPT_MOBILE_LOCK_JS, null) }, 500L)
+                        }
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -7427,7 +7790,11 @@ object FloatingMiniApps {
                                 textColor = accentColor
                             ) {
                                 isDesktopMode = !isDesktopMode
-                                webView.settings.userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
+                                if (aiMenuIdIsChatGpt(aiModeId)) {
+                                    configureChatGptWebViewSettings(webView, desktopMode = isDesktopMode)
+                                } else {
+                                    webView.settings.userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
+                                }
                                 webView.reload()
                                 refreshAiMenu()
                             },

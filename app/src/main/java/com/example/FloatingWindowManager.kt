@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -90,6 +91,8 @@ class FloatingWindowManager(
         internal var menuHeaderContainer: LinearLayout? = null,
         internal var menuBackdrop: View? = null,
         internal var titleAccessoryContainer: LinearLayout? = null,
+        internal var ownerWindowManager: WindowManager? = null,
+        internal var bubbleOwnerWindowManager: WindowManager? = null,
         internal var lastAppliedX: Int = layoutParams.x,
         internal var lastAppliedY: Int = layoutParams.y,
         internal var lastAppliedWidth: Int = layoutParams.width,
@@ -447,7 +450,8 @@ class FloatingWindowManager(
         val unusedFocusArg = requiresTextInput
         // Always omit FLAG_NOT_FOCUSABLE so Back key events, WebView selection, and text inputs work across all floating windows
         val lpFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
 
         val lp = WindowManager.LayoutParams(
             defaultW,
@@ -460,6 +464,7 @@ class FloatingWindowManager(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            setTitle("SmartDotWindow_$windowId")
         }
 
         var outsideMenuDismissHandler: ((MotionEvent) -> Unit)? = null
@@ -472,8 +477,9 @@ class FloatingWindowManager(
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             clipToOutline = true
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            bottomSwipeThresholdPx = 60f
-            bottomEdgeZoneHeightPx = 16f * density
+            bottomSwipeThresholdPx = 35f * density
+            minClickSlopPx = 12f * density
+            bottomEdgeZoneHeightPx = 24f * density
             excludedRightCornerPx = 36f * density
             onBeforeTouchDispatch = { ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE || ev.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -488,6 +494,11 @@ class FloatingWindowManager(
             }
             onBottomSwipeDownMaximize = {
                 managedRef?.let { toggleMaximize(it) }
+            }
+            onSideEdgeSwipeMinimize = { isLeftEdge ->
+                managedRef?.let { m ->
+                    minimizeToBubble(m, if (isLeftEdge) EdgeDockSide.LEFT else EdgeDockSide.RIGHT)
+                }
             }
             isMaximizedProvider = { managedRef?.isMaximized == true }
             onMaximizedRestoreGesture = {
@@ -517,7 +528,6 @@ class FloatingWindowManager(
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 16f * density
                 setColor(Color.parseColor("#161822"))
-                setStroke((1.5f * density).toInt().coerceAtLeast(1), accentColor)
             }
             elevation = 14f * density
         }
@@ -626,7 +636,7 @@ class FloatingWindowManager(
             )
         }
 
-        val bottomHandleHeightPx = (14 * density).toInt().coerceAtLeast(1)
+        val bottomHandleHeightPx = (24 * density).toInt().coerceAtLeast(1)
         val contentHost = FrameLayout(context).apply {
             tag = "fw_content_$windowId"
             setBackgroundColor(Color.parseColor("#161822"))
@@ -817,7 +827,11 @@ class FloatingWindowManager(
                 insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0
             if (imeVisible != lastImeVisible) {
                 lastImeVisible = imeVisible
-                handleKeyboardVisibilityChanged(managed, imeVisible)
+                root.post {
+                    if (hasWindow(windowId)) {
+                        handleKeyboardVisibilityChanged(managed, imeVisible)
+                    }
+                }
             }
             insets
         }
@@ -883,26 +897,50 @@ class FloatingWindowManager(
         btnMinimize.setOnClickListener { minimizeToBubble(managed) }
         btnMaximize.setOnClickListener { toggleMaximize(managed) }
 
-        // Title Bar Drag-to-Move (snaps to half-hidden edge bubble when dragged to extreme left/right edge)
+        // Title Bar Drag-to-Move (snaps cleanly to edge bubble on edge drag or quick horizontal flick)
         titleBar.setOnTouchListener(object : View.OnTouchListener {
             private var startX = 0
             private var startY = 0
             private var downRawX = 0f
             private var downRawY = 0f
+            private var lastUnclampedX = 0
             private var moved = false
+            private var velocityTracker: VelocityTracker? = null
+            private var rawCopyEvent: MotionEvent? = null
+
+            private fun trackRaw(event: MotionEvent) {
+                val vt = velocityTracker ?: VelocityTracker.obtain().also { velocityTracker = it }
+                rawCopyEvent?.recycle()
+                val copy = MotionEvent.obtain(event)
+                copy.setLocation(event.rawX, event.rawY)
+                vt.addMovement(copy)
+                rawCopyEvent = copy
+            }
+
+            private fun clearTracker() {
+                rawCopyEvent?.recycle()
+                rawCopyEvent = null
+                velocityTracker?.recycle()
+                velocityTracker = null
+            }
 
             override fun onTouch(v: View, event: MotionEvent): Boolean {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
                         startX = lp.x
                         startY = lp.y
+                        lastUnclampedX = lp.x
                         downRawX = event.rawX
                         downRawY = event.rawY
                         moved = false
+                        clearTracker()
+                        trackRaw(event)
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
                         if (managed.isMaximized) return true
+                        trackRaw(event)
                         val dx = event.rawX - downRawX
                         val dy = event.rawY - downRawY
                         if (abs(dx) > 6 * density || abs(dy) > 6 * density) {
@@ -914,22 +952,69 @@ class FloatingWindowManager(
                         val minY = insets.top
                         val maxX = (metrics.widthPixels - insets.right - lp.width).coerceAtLeast(minX)
                         val maxY = (metrics.heightPixels - insets.bottom - lp.height).coerceAtLeast(minY)
-                        lp.x = (startX + dx.toInt()).coerceIn(minX, maxX)
+                        val unclampedX = startX + dx.toInt()
+                        lastUnclampedX = unclampedX
+                        val edgeOverhangPx = (28 * density).toInt()
+                        lp.x = unclampedX.coerceIn(minX - edgeOverhangPx, maxX + edgeOverhangPx)
                         lp.y = (startY + dy.toInt()).coerceIn(minY, maxY)
-                        managed.savedBounds.x = lp.x
+                        managed.savedBounds.x = lp.x.coerceIn(minX, maxX)
                         managed.savedBounds.y = lp.y
                         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
+                        trackRaw(event)
+                        var vx = 0f
+                        velocityTracker?.let { vt ->
+                            vt.computeCurrentVelocity(1000)
+                            vx = vt.xVelocity
+                        }
+                        val dx = event.rawX - downRawX
+                        clearTracker()
+
                         if (moved && !managed.isMaximized) {
-                            val screenW = context.resources.displayMetrics.widthPixels
-                            if (lp.x <= 10) {
-                                minimizeToBubble(managed, EdgeDockSide.LEFT)
-                            } else if (lp.x + lp.width >= screenW - 10) {
-                                minimizeToBubble(managed, EdgeDockSide.RIGHT)
+                            val metrics = context.resources.displayMetrics
+                            val screenW = metrics.widthPixels
+                            val insets = getSystemBarInsets(managed.rootView)
+                            val edgeThresholdPx = (14 * density).toInt()
+                            val flickVelThreshold = 520f * density
+                            val flickMinDx = 36f * density
+                            val minVisibleX = insets.left + (12 * density).toInt()
+                            val maxVisibleX = (screenW - insets.right - lp.width - (12 * density).toInt()).coerceAtLeast(minVisibleX)
+
+                            val minimizeLeft = lastUnclampedX <= insets.left + edgeThresholdPx ||
+                                lp.x <= insets.left + edgeThresholdPx ||
+                                (dx < -flickMinDx && vx <= -flickVelThreshold)
+                            val minimizeRight = lastUnclampedX + lp.width >= screenW - insets.right - edgeThresholdPx ||
+                                lp.x + lp.width >= screenW - insets.right - edgeThresholdPx ||
+                                (dx > flickMinDx && vx >= flickVelThreshold)
+
+                            when {
+                                minimizeLeft -> {
+                                    managed.savedBounds.x = minVisibleX
+                                    lp.x = minVisibleX
+                                    minimizeToBubble(managed, EdgeDockSide.LEFT)
+                                }
+                                minimizeRight -> {
+                                    managed.savedBounds.x = maxVisibleX
+                                    lp.x = maxVisibleX
+                                    minimizeToBubble(managed, EdgeDockSide.RIGHT)
+                                }
+                                else -> {
+                                    // Snap cleanly back inside safe screen bounds if partially overhung
+                                    val safeX = lp.x.coerceIn(insets.left, (screenW - insets.right - lp.width).coerceAtLeast(insets.left))
+                                    if (safeX != lp.x) {
+                                        lp.x = safeX
+                                        managed.savedBounds.x = safeX
+                                        updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
+                                    }
+                                }
                             }
                         }
+                        return true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        clearTracker()
                         return true
                     }
                 }
@@ -975,7 +1060,12 @@ class FloatingWindowManager(
 
         return try {
             root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            windowManager.addView(root, lp)
+            val actualWm = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                fallbackWindowManager = windowManager,
+                view = root,
+                params = lp
+            )
+            managed.ownerWindowManager = actualWm
             root.requestFocus()
             activeWindows[windowId] = managed
             onWindowOrderChanged?.invoke()
@@ -988,6 +1078,9 @@ class FloatingWindowManager(
     }
 
     var onWindowOrderChanged: (() -> Unit)? = null
+
+    private fun resolveOwnerWm(managed: ManagedWindow): WindowManager =
+        managed.ownerWindowManager ?: windowManager
 
     private fun updateWindowLayoutIfChanged(managed: ManagedWindow, minDeltaPx: Int = 0): Boolean {
         val lp = managed.layoutParams
@@ -1002,7 +1095,7 @@ class FloatingWindowManager(
         managed.lastAppliedY = lp.y
         managed.lastAppliedWidth = lp.width
         managed.lastAppliedHeight = lp.height
-        runCatching { windowManager.updateViewLayout(managed.rootView, lp) }
+        runCatching { resolveOwnerWm(managed).updateViewLayout(managed.rootView, lp) }
         return true
     }
 
@@ -1014,7 +1107,7 @@ class FloatingWindowManager(
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         if (lp.flags != updatedFlags) {
             lp.flags = updatedFlags
-            runCatching { windowManager.updateViewLayout(managed.rootView, lp) }
+            runCatching { resolveOwnerWm(managed).updateViewLayout(managed.rootView, lp) }
         }
     }
 
@@ -1217,7 +1310,8 @@ class FloatingWindowManager(
         bubble.addView(icon)
 
         var bubbleFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         if (dockSide != EdgeDockSide.NONE) {
             bubbleFlags = bubbleFlags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         }
@@ -1232,6 +1326,7 @@ class FloatingWindowManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            setTitle("SmartDotBubble_${managed.windowId}")
         }
 
         bubble.setOnTouchListener(object : View.OnTouchListener {
@@ -1268,7 +1363,10 @@ class FloatingWindowManager(
                             }
                             bParams.x = (startX + dx.toInt()).coerceIn(minX, maxX)
                             bParams.y = (startY + dy.toInt()).coerceIn(0, (scrH - bubbleSizePx).coerceAtLeast(0))
-                            runCatching { windowManager.updateViewLayout(bubble, bParams) }
+                            runCatching {
+                                (managed.bubbleOwnerWindowManager ?: resolveOwnerWm(managed))
+                                    .updateViewLayout(bubble, bParams)
+                            }
                         }
                         return true
                     }
@@ -1286,7 +1384,13 @@ class FloatingWindowManager(
         managed.bubbleView = bubble
         managed.bubbleParams = bParams
         if (!isShieldHidden) {
-            runCatching { windowManager.addView(bubble, bParams) }
+            runCatching {
+                managed.bubbleOwnerWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                    fallbackWindowManager = windowManager,
+                    view = bubble,
+                    params = bParams
+                )
+            }
         } else {
             bubble.visibility = View.GONE
             managed.isRemovedForShield = true
@@ -1295,10 +1399,12 @@ class FloatingWindowManager(
 
     fun restoreFromBubble(managed: ManagedWindow) {
         managed.bubbleView?.let { bubble ->
-            runCatching { windowManager.removeView(bubble) }
+            val bWm = managed.bubbleOwnerWindowManager ?: resolveOwnerWm(managed)
+            runCatching { bWm.removeView(bubble) }
         }
         managed.bubbleView = null
         managed.bubbleParams = null
+        managed.bubbleOwnerWindowManager = null
         val wasEdgeDocked = managed.edgeDockSide != EdgeDockSide.NONE
         managed.edgeDockSide = EdgeDockSide.NONE
         managed.isMinimized = false
@@ -1312,7 +1418,7 @@ class FloatingWindowManager(
             } else if (managed.isMaximized) {
                 managed.layoutParams.x = 0
             }
-            runCatching { windowManager.updateViewLayout(managed.rootView, managed.layoutParams) }
+            runCatching { resolveOwnerWm(managed).updateViewLayout(managed.rootView, managed.layoutParams) }
         }
         managed.rootView.visibility = View.VISIBLE
         bringToFront(managed)
@@ -1321,10 +1427,16 @@ class FloatingWindowManager(
 
     fun bringToFront(managed: ManagedWindow) {
         if (!activeWindows.containsKey(managed.windowId)) return
-        if (activeWindows.size > 1) {
+        val (targetWm, targetType) = SmartDotAccessibilityService.resolveTopOverlayTarget(windowManager)
+        val currentOwner = resolveOwnerWm(managed)
+        if (activeWindows.size > 1 || currentOwner !== targetWm || managed.layoutParams.type != targetType) {
             runCatching {
-                windowManager.removeView(managed.rootView)
-                windowManager.addView(managed.rootView, managed.layoutParams)
+                currentOwner.removeView(managed.rootView)
+                managed.ownerWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                    fallbackWindowManager = windowManager,
+                    view = managed.rootView,
+                    params = managed.layoutParams
+                )
             }
         }
         activeWindows.remove(managed.windowId)
@@ -1335,11 +1447,13 @@ class FloatingWindowManager(
     fun closeWindow(windowId: String) {
         val managed = activeWindows.remove(windowId) ?: return
         managed.bubbleView?.let { bubble ->
-            runCatching { windowManager.removeView(bubble) }
+            val bWm = managed.bubbleOwnerWindowManager ?: resolveOwnerWm(managed)
+            runCatching { bWm.removeView(bubble) }
         }
         managed.bubbleView = null
         managed.bubbleParams = null
-        runCatching { windowManager.removeView(managed.rootView) }
+        managed.bubbleOwnerWindowManager = null
+        runCatching { resolveOwnerWm(managed).removeView(managed.rootView) }
         runCatching { managed.onCloseCleanup?.invoke() }
         managed.onCloseCleanup = null
         destroyChildWebViews(managed.rootView)
@@ -1356,22 +1470,35 @@ class FloatingWindowManager(
             if (hidden) {
                 if (!managed.isRemovedForShield) {
                     managed.rootView.visibility = View.GONE
-                    runCatching { windowManager.removeView(managed.rootView) }
+                    runCatching { resolveOwnerWm(managed).removeView(managed.rootView) }
                     managed.bubbleView?.let { bubble ->
                         bubble.visibility = View.GONE
-                        runCatching { windowManager.removeView(bubble) }
+                        val bWm = managed.bubbleOwnerWindowManager ?: resolveOwnerWm(managed)
+                        runCatching { bWm.removeView(bubble) }
                     }
                     managed.isRemovedForShield = true
                 }
             } else {
                 if (managed.isRemovedForShield) {
                     managed.rootView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    runCatching { windowManager.addView(managed.rootView, managed.layoutParams) }
+                    runCatching {
+                        managed.ownerWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                            fallbackWindowManager = windowManager,
+                            view = managed.rootView,
+                            params = managed.layoutParams
+                        )
+                    }
                     val bParams = managed.bubbleParams
                     val bubble = managed.bubbleView
                     if (bubble != null && bParams != null) {
                         bubble.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        runCatching { windowManager.addView(bubble, bParams) }
+                        runCatching {
+                            managed.bubbleOwnerWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                                fallbackWindowManager = windowManager,
+                                view = bubble,
+                                params = bParams
+                            )
+                        }
                     }
                     managed.isRemovedForShield = false
                 }
@@ -1400,12 +1527,7 @@ class FloatingWindowManager(
     }
 
     private fun overlayWindowType(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
+        return SmartDotAccessibilityService.resolveTopOverlayTarget(windowManager).second
     }
 
     private fun isColorLight(color: Int): Boolean {

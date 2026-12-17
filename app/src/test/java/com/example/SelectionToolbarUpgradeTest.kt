@@ -278,7 +278,7 @@ class SelectionToolbarUpgradeTest {
             ToolbarAction.FLOATING_BROWSER,
             ToolbarAction.CHATGPT,
             ToolbarAction.SPEAK,
-            ToolbarAction.TRANSLATE,
+            ToolbarAction.META_AI,
             ToolbarAction.GOOGLE_AI_MODE,
             ToolbarAction.SEARCH,
             ToolbarAction.FLOATING_GOOGLE_TRANSLATE,
@@ -375,23 +375,20 @@ class SelectionToolbarUpgradeTest {
         }
         assertEquals("Cutout Heading", spokenFromCutout)
 
-        // 2) Cutout Translate populates translate bubble with OCR translation
-        root.findViewById<ImageButton>(R.id.btn_cutout_translate).performClick()
-        val tvTranslated = root.findViewById<TextView>(R.id.tv_inline_word_translated_text)
-        val trDeadline = System.currentTimeMillis() + 3000L
-        while (tvTranslated.text.toString() != "कटआउट शीर्षक" && System.currentTimeMillis() < trDeadline) {
-            ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS)
-            Thread.sleep(10)
-        }
-        assertEquals("कटआउट शीर्षक", tvTranslated.text.toString())
-
-        // 3) Cutout Share receives cropped bitmap
+        // 2) Cutout Share receives cropped bitmap
         root.findViewById<ImageButton>(R.id.btn_cutout_share).performClick()
         assertNotNull(sharedCutoutBitmapSize)
         assertTrue(
             "Expected width near ${cutoutBox!!.width()} (sel=${selView.width}x${selView.height}), got $sharedCutoutBitmapSize",
             kotlin.math.abs(cutoutBox.width() - sharedCutoutBitmapSize!!.first) <= 2f
         )
+
+        // 2b) Cutout Meta AI opens Floating Meta AI with cropped cutout bitmap
+        root.findViewById<ImageButton>(R.id.btn_cutout_meta_ai).performClick()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, cutoutAiCalls.size)
+        assertEquals("meta_ai", cutoutAiCalls.last().first)
+        assertNotNull("Cutout bitmap must be forwarded to Meta AI", cutoutAiCalls.last().third)
 
         // 4) Cutout Floating Browser opens stacked Floating Browser with OCR/query + question
         cutoutAiCalls.clear()
@@ -447,7 +444,7 @@ class SelectionToolbarUpgradeTest {
 
         val prefs = composeRule.activity.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val afterDragDown = SelectionToolbarHelper.getToolbarOrder(prefs)
-        assertTrue(afterDragDown.indexOf(ToolbarAction.SHARE) > afterDragDown.indexOf(ToolbarAction.TRANSLATE))
+        assertTrue(afterDragDown.indexOf(ToolbarAction.SHARE) > afterDragDown.indexOf(ToolbarAction.META_AI))
 
         // Reset restores exact DEFAULT_ORDER
         composeRule.onNodeWithTag("btn_reset_toolbar_order")

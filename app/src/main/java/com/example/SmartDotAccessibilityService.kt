@@ -416,6 +416,10 @@ class SmartDotAccessibilityService : AccessibilityService() {
         syncGlobalClipboard(requireTimestampChange = true)
     }
 
+    internal fun getAccessibilityWindowManager(): android.view.WindowManager? {
+        return runCatching { getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager }.getOrNull()
+    }
+
     internal fun updateBankingShieldForPackage(pkg: String?) {
         if (isUserPaused) {
             if (isShieldActive) {
@@ -430,6 +434,10 @@ class SmartDotAccessibilityService : AccessibilityService() {
             return
         }
         val shouldShield = isProtectedBankingPackage(normalized, packageName)
+        if (shouldShield) {
+            FloatingAudioRecorder.releaseProjectionIfIdle(this)
+            onReleaseIdleScreenProjectionListener?.invoke()
+        }
         if (shouldShield != isShieldActive) {
             isShieldActive = shouldShield
             onShieldStateChangedListener?.invoke(shouldShield)
@@ -484,18 +492,20 @@ class SmartDotAccessibilityService : AccessibilityService() {
     fun extractVisibleScreenTextNodes(): List<ScreenTextNode> {
         val rootsToScan = ArrayList<AccessibilityNodeInfo>()
 
-        rootInActiveWindow?.let { activeRoot ->
-            rootsToScan.add(activeRoot)
-        }
-
-        if (rootsToScan.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             runCatching {
                 val windowList = windows
                 if (windowList != null) {
-                    for (window in windowList) {
+                    val sortedWindows = windowList.sortedWith(
+                        compareByDescending<AccessibilityWindowInfo> { win ->
+                            val pkg = win.root?.packageName?.toString()
+                            isSystemUiPackage(pkg)
+                        }.thenByDescending { it.layer }
+                    )
+                    for (window in sortedWindows) {
                         val root = window.root ?: continue
                         val pkg = root.packageName?.toString()
-                        if (pkg != packageName) {
+                        if (pkg != packageName && rootsToScan.none { it == root }) {
                             rootsToScan.add(root)
                         } else {
                             @Suppress("DEPRECATION")
@@ -503,6 +513,16 @@ class SmartDotAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
+            }
+        }
+
+        safeRootInActiveWindow()?.let { activeRoot ->
+            val pkg = activeRoot.packageName?.toString()
+            if (pkg != packageName && rootsToScan.none { it == activeRoot }) {
+                rootsToScan.add(activeRoot)
+            } else {
+                @Suppress("DEPRECATION")
+                runCatching { activeRoot.recycle() }
             }
         }
 
@@ -1057,6 +1077,9 @@ class SmartDotAccessibilityService : AccessibilityService() {
         @Volatile
         var onAccessibilityConnectionChangedListener: ((Boolean) -> Unit)? = null
 
+        @Volatile
+        var onReleaseIdleScreenProjectionListener: (() -> Unit)? = null
+
         fun isAccessibilityServiceEnabled(context: Context): Boolean {
             if (instance != null) return true
             val enabled = runCatching {
@@ -1136,6 +1159,50 @@ class SmartDotAccessibilityService : AccessibilityService() {
 
         internal fun setInstanceForTest(service: SmartDotAccessibilityService?) {
             instance = service
+        }
+
+        fun defaultAppOverlayType(): Int {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                android.view.WindowManager.LayoutParams.TYPE_PHONE
+            }
+        }
+
+        fun resolveTopOverlayTarget(
+            fallbackWindowManager: android.view.WindowManager
+        ): Pair<android.view.WindowManager, Int> {
+            val a11yService = instance
+            val a11yWm = a11yService?.getAccessibilityWindowManager()
+            if (a11yService != null &&
+                a11yWm != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+            ) {
+                return a11yWm to android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            }
+            return fallbackWindowManager to defaultAppOverlayType()
+        }
+
+        fun addViewOnTopWithFallback(
+            fallbackWindowManager: android.view.WindowManager,
+            view: android.view.View,
+            params: android.view.WindowManager.LayoutParams
+        ): android.view.WindowManager {
+            val (targetWm, targetType) = resolveTopOverlayTarget(fallbackWindowManager)
+            params.type = targetType
+            return try {
+                targetWm.addView(view, params)
+                targetWm
+            } catch (e: Exception) {
+                if (targetWm !== fallbackWindowManager) {
+                    params.type = defaultAppOverlayType()
+                    fallbackWindowManager.addView(view, params)
+                    fallbackWindowManager
+                } else {
+                    throw e
+                }
+            }
         }
 
         fun isEnabled(): Boolean {

@@ -484,14 +484,14 @@ class SmartDotUpgradeFeaturesTest {
         val actionBar = root.findViewById<LinearLayout>(R.id.inline_word_action_bar)
         val btnCopy = root.findViewById<ImageButton>(R.id.btn_inline_ocr_copy)
         val btnSpeak = root.findViewById<ImageButton>(R.id.btn_inline_word_speak)
-        val btnTranslate = root.findViewById<ImageButton>(R.id.btn_inline_word_translate)
+        val btnMetaAi = root.findViewById<ImageButton>(R.id.btn_inline_word_meta_ai)
         val btnSearch = root.findViewById<ImageButton>(R.id.btn_inline_word_search)
         val btnSaveFull = root.findViewById<ImageButton>(R.id.btn_inline_word_save_full)
 
         assertEquals(View.VISIBLE, actionBar.visibility)
         assertEquals(View.VISIBLE, btnCopy.visibility)
         assertEquals(View.VISIBLE, btnSpeak.visibility)
-        assertEquals(View.VISIBLE, btnTranslate.visibility)
+        assertEquals(View.VISIBLE, btnMetaAi.visibility)
         assertEquals(View.VISIBLE, btnSearch.visibility)
         assertEquals(View.VISIBLE, btnSaveFull.visibility)
 
@@ -499,19 +499,7 @@ class SmartDotUpgradeFeaturesTest {
         btnSpeak.performClick()
         assertEquals("Quantum", spokenText)
 
-        // 2) Inline Translate bubble
-        btnTranslate.performClick()
-        val translateBubble = root.findViewById<LinearLayout>(R.id.inline_word_translate_bubble)
-        val tvTranslated = root.findViewById<TextView>(R.id.tv_inline_word_translated_text)
-        val deadline = System.currentTimeMillis() + 3000L
-        while (tvTranslated.text.toString() != "क्वांटम" && System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS)
-            Thread.sleep(10)
-        }
-        assertEquals(View.VISIBLE, translateBubble.visibility)
-        assertEquals("क्वांटम", tvTranslated.text.toString())
-
-        // 3) Full Screen Image save
+        // 2) Full Screen Image save
         btnSaveFull.performClick()
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
         val saveDeadline = System.currentTimeMillis() + 3000L
@@ -522,8 +510,25 @@ class SmartDotUpgradeFeaturesTest {
         assertEquals("SmartDot_Screen", savedPrefix)
         assertEquals(1080, savedWidth)
 
+        // 3) Meta AI opens inside Floating Browser
+        btnMetaAi.performClick()
+        ShadowLooper.idleMainLooper()
+        val metaWin = fwm.getOpenWindowIds().mapNotNull { fwm.getWindow(it) }.lastOrNull()
+        assertNotNull("Floating Browser window must open for Meta AI", metaWin)
+        val metaUrl = metaWin!!.rootView.findViewWithTag<TextView>("fw_browser_url_input").text.toString()
+        assertTrue("Expected meta.ai URL, got $metaUrl", metaUrl.contains("meta.ai"))
+        assertFalse(controller.isOverlayShowing())
+
         // 4) Search opens inside Floating Browser (no external Google App / Activity launch)
-        btnSearch.performClick()
+        fwm.closeAllWindows()
+        controller.start()
+        waitUntilOverlayVisible(controller)
+        val root2 = getOverlayRoot(overlayCtrl)
+        measureAndLayout(root2)
+        val selView2 = root2.findViewById<InlineTextSelectionView>(R.id.inline_ocr_selection_view)
+        val quantumRect2 = selView2.getMappedRectForCopyNode(0)!!
+        tapAt(selView2, quantumRect2.centerX(), quantumRect2.centerY())
+        root2.findViewById<ImageButton>(R.id.btn_inline_word_search).performClick()
         ShadowLooper.idleMainLooper()
         assertNull("Search button must stay inside Floating Browser", Shadows.shadowOf(appContext).nextStartedActivity)
         val browserWin = fwm.getOpenWindowIds().mapNotNull { fwm.getWindow(it) }.lastOrNull()

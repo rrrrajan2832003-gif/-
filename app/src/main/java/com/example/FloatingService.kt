@@ -142,7 +142,21 @@ class FloatingService : Service() {
     private var isUpdateReceiverRegistered = false
     private var isFloatingViewAdded = false
     private var isSidebarViewAdded = false
+    private var floatingViewOwnerWm: WindowManager? = null
+    private var sidebarViewOwnerWm: WindowManager? = null
     private var popupSessionJob: Job? = null
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    @Volatile private var isServiceDestroyed: Boolean = false
+    private val systemUiSyncRunnable = Runnable {
+        if (!isServiceDestroyed) {
+            ensureEdgeSidebarVisibleForSystemUi()
+        }
+    }
+    private val reassertTopRunnable = Runnable {
+        if (!isServiceDestroyed) {
+            performReassertSidebarAndDotOnTop()
+        }
+    }
 
     // Isolated controllers for Screen Text Copy and Screen Translate (lazily created when triggered)
     private var screenTextCopyController: ScreenTextCopyController? = null
@@ -296,6 +310,7 @@ class FloatingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceDestroyed = false
         prefs = getSharedPreferences("smart_dot_prefs", Context.MODE_PRIVATE)
         density = resources.displayMetrics.density
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -333,31 +348,49 @@ class FloatingService : Service() {
         FloatingMediaFilesHelper.preloadFoldersAsync(this, serviceScope)
         runCatching { ScreenOcrHelper.prewarm(this) }
         runCatching { SmartDotTtsWarmup.prewarm(this) }
-        Handler(Looper.getMainLooper()).post {
+        mainHandler.post {
             prewarmFloatingWebViews()
         }
         FloatingGalleryMusicHelper.onBackgroundPlaybackChanged = { isPlaying, trackTitle, windowOpen ->
-            Handler(Looper.getMainLooper()).post {
-                updateMusicMiniPillAndNotification(isPlaying, trackTitle, windowOpen)
+            mainHandler.post {
+                if (!isServiceDestroyed) {
+                    updateMusicMiniPillAndNotification(isPlaying, trackTitle, windowOpen)
+                }
             }
         }
         SmartDotAccessibilityService.syncUserPausedFromPrefs(this)
         isShieldHidden = SmartDotAccessibilityService.isShieldActive
         SmartDotAccessibilityService.onShieldStateChangedListener = { shieldActive ->
-            Handler(Looper.getMainLooper()).post {
-                setBankingShieldHidden(shieldActive)
+            mainHandler.post {
+                if (!isServiceDestroyed) {
+                    setBankingShieldHidden(shieldActive)
+                }
             }
         }
         SmartDotAccessibilityService.onSystemUiOverlayEventListener = {
-            Handler(Looper.getMainLooper()).post {
-                ensureEdgeSidebarVisibleForSystemUi()
-            }
+            mainHandler.removeCallbacks(systemUiSyncRunnable)
+            mainHandler.postDelayed(systemUiSyncRunnable, 60L)
         }
         SmartDotAccessibilityService.onAccessibilityConnectionChangedListener = { connected ->
-            Handler(Looper.getMainLooper()).post {
-                syncShakeTorchListener()
-                if (connected && screenRecorderManager?.isRecording != true) {
-                    clearIdleForegroundNotification()
+            mainHandler.post {
+                if (!isServiceDestroyed) {
+                    syncShakeTorchListener()
+                    reattachOverlaysForAccessibilityTransition()
+                    if (connected && screenRecorderManager?.isRecording != true) {
+                        clearIdleForegroundNotification()
+                    }
+                }
+            }
+        }
+        SmartDotAccessibilityService.onReleaseIdleScreenProjectionListener = {
+            mainHandler.post {
+                if (!isServiceDestroyed && screenRecorderManager?.isRecording != true) {
+                    screenRecorderManager?.releaseProjectionIfIdle()
+                    if (SmartDotAccessibilityService.isAccessibilityServiceEnabled(this) &&
+                        FloatingAudioRecorder.state == FloatingAudioRecorder.RecorderState.IDLE
+                    ) {
+                        clearIdleForegroundNotification()
+                    }
                 }
             }
         }
@@ -432,22 +465,28 @@ class FloatingService : Service() {
         }
         val maxX = (screenW - dotW).coerceAtLeast(0)
         val maxY = (screenH - dotH).coerceAtLeast(0)
+        val prevX = params.x
+        val prevY = params.y
         val clampedX = params.x.coerceIn(0, maxX)
         val clampedY = params.y.coerceIn(0, maxY)
         params.x = clampedX
         params.y = clampedY
         lastX = clampedX
         lastY = clampedY
-        if (::prefs.isInitialized) {
+        if (::prefs.isInitialized && (clampedX != prevX || clampedY != prevY)) {
             saveLocation(clampedX, clampedY)
         }
         if (!isShieldHidden) {
-            floatingView.visibility = View.VISIBLE
-            if (::imgFloatingDot.isInitialized) {
+            if (floatingView.visibility != View.VISIBLE) {
+                floatingView.visibility = View.VISIBLE
+            }
+            if (::imgFloatingDot.isInitialized && imgFloatingDot.visibility != View.VISIBLE) {
                 imgFloatingDot.visibility = View.VISIBLE
             }
         }
-        runCatching { windowManager.updateViewLayout(floatingView, params) }
+        if (clampedX != prevX || clampedY != prevY) {
+            runCatching { (floatingViewOwnerWm ?: windowManager).updateViewLayout(floatingView, params) }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -468,8 +507,8 @@ class FloatingService : Service() {
                 showAssistantSidebar()
             }
         }
-        Handler(Looper.getMainLooper()).post {
-            if (::windowManager.isInitialized && ::prefs.isInitialized) {
+        mainHandler.post {
+            if (!isServiceDestroyed && ::windowManager.isInitialized && ::prefs.isInitialized) {
                 clampFloatingDotAndUpdateLayout(newConfig.orientation)
                 setupSidebarWidget(newConfig.orientation)
             }
@@ -726,17 +765,89 @@ class FloatingService : Service() {
         return dotAdded || sidebarView != null
     }
 
+    private fun resolveTopOverlayTarget(): Pair<WindowManager, Int> {
+        return SmartDotAccessibilityService.resolveTopOverlayTarget(windowManager)
+    }
+
+    private fun reattachOverlaysForAccessibilityTransition() {
+        if (!::windowManager.isInitialized || !::prefs.isInitialized || isShieldHidden) return
+        val (targetWm, targetType) = resolveTopOverlayTarget()
+        if (prefs.getBoolean("floating_dot_enabled", true) &&
+            ::floatingView.isInitialized &&
+            ::params.isInitialized &&
+            (isFloatingViewAdded || floatingView.isAttachedToWindow)
+        ) {
+            if (floatingViewOwnerWm !== targetWm || params.type != targetType) {
+                runCatching { (floatingViewOwnerWm ?: windowManager).removeView(floatingView) }
+                isFloatingViewAdded = false
+                params.type = targetType
+                runCatching {
+                    floatingView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    targetWm.addView(floatingView, params)
+                    floatingViewOwnerWm = targetWm
+                    isFloatingViewAdded = true
+                }.onFailure {
+                    val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+                    params.type = fallbackType
+                    runCatching {
+                        windowManager.addView(floatingView, params)
+                        floatingViewOwnerWm = windowManager
+                        isFloatingViewAdded = true
+                    }
+                }
+            }
+        }
+        if (prefs.getBoolean("sidebar_enabled", true)) {
+            val sb = sidebarView
+            val sp = sidebarParams
+            if (sb != null && sp != null && (sidebarViewOwnerWm !== targetWm || sp.type != targetType)) {
+                runCatching { (sidebarViewOwnerWm ?: windowManager).removeView(sb) }
+                isSidebarViewAdded = false
+                sp.type = targetType
+                runCatching {
+                    sb.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    targetWm.addView(sb, sp)
+                    sidebarViewOwnerWm = targetWm
+                    isSidebarViewAdded = true
+                }.onFailure {
+                    val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+                    sp.type = fallbackType
+                    runCatching {
+                        windowManager.addView(sb, sp)
+                        sidebarViewOwnerWm = windowManager
+                        isSidebarViewAdded = true
+                    }
+                }
+            }
+        }
+    }
+
     private fun detachFloatingDot() {
         if (::floatingView.isInitialized && (isFloatingViewAdded || floatingView.isAttachedToWindow)) {
             try {
-                windowManager.removeView(floatingView)
+                (floatingViewOwnerWm ?: windowManager).removeView(floatingView)
             } catch (_: Exception) {}
         }
+        floatingViewOwnerWm = null
         isFloatingViewAdded = false
     }
 
     private fun ensureFloatingDotAttached(): Boolean {
+        val (targetWm, targetOverlayType) = resolveTopOverlayTarget()
         if (::floatingView.isInitialized && (isFloatingViewAdded || floatingView.isAttachedToWindow)) {
+            if (!isShieldHidden && (floatingViewOwnerWm !== targetWm || params.type != targetOverlayType)) {
+                reattachOverlaysForAccessibilityTransition()
+            }
             val dotVis = if (isShieldHidden) View.GONE else View.VISIBLE
             floatingView.visibility = dotVis
             if (::imgFloatingDot.isInitialized) {
@@ -753,23 +864,16 @@ class FloatingService : Service() {
         lastX = prefs.getInt("last_x", 150)
         lastY = prefs.getInt("last_y", 350)
 
-        params = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            )
+        params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            targetOverlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            setTitle("SmartDotFloatingDot")
         }
 
         params.gravity = Gravity.TOP or Gravity.START
@@ -782,14 +886,20 @@ class FloatingService : Service() {
 
         applyDotCustomizables()
 
+        imgFloatingDot.setOnClickListener {
+            handleDotClick()
+        }
         imgFloatingDot.setOnTouchListener(object : View.OnTouchListener {
             private var maxX = 0
             private var maxY = 0
+            private var maxTouchMoveDist = 0f
             private var velocityTracker: VelocityTracker? = null
 
             override fun onTouch(v: View?, event: MotionEvent?): Boolean {
                 if (event == null) return false
                 val isPositionLocked = prefs.getBoolean("dot_position_locked", false)
+                val tapSlopPx = maxOf(dragDistanceThreshold.toFloat(), 12f * density.coerceAtLeast(1f))
+                val effectiveClickTimeMs = maxOf(clickTimeThreshold, 450L)
 
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -798,6 +908,7 @@ class FloatingService : Service() {
                         initialY = params.y
                         startRawX = event.rawX
                         startRawY = event.rawY
+                        maxTouchMoveDist = 0f
                         isDragging = false
 
                         velocityTracker?.recycle()
@@ -828,8 +939,12 @@ class FloatingService : Service() {
 
                         val diffX = event.rawX - startRawX
                         val diffY = event.rawY - startRawY
+                        val moveDist = hypot(diffX, diffY)
+                        if (moveDist > maxTouchMoveDist) {
+                            maxTouchMoveDist = moveDist
+                        }
 
-                        if (!isDragging && (abs(diffX) > dragDistanceThreshold || abs(diffY) > dragDistanceThreshold)) {
+                        if (!isDragging && moveDist > tapSlopPx) {
                             if (activePopupWindow?.isShowing == true) {
                                 activePopupWindow?.dismiss()
                             }
@@ -842,7 +957,7 @@ class FloatingService : Service() {
                             params.y = (initialY + diffY.toInt()).coerceIn(0, maxY)
 
                             try {
-                                windowManager.updateViewLayout(floatingView, params)
+                                (floatingViewOwnerWm ?: windowManager).updateViewLayout(floatingView, params)
                             } catch (e: Exception) {
                                 // Suppress trace log spam in high-frequency update loops
                             }
@@ -853,6 +968,10 @@ class FloatingService : Service() {
                         val duration = System.currentTimeMillis() - startTime
                         val finalDiffX = event.rawX - startRawX
                         val finalDiffY = event.rawY - startRawY
+                        val finalDist = hypot(finalDiffX, finalDiffY)
+                        if (finalDist > maxTouchMoveDist) {
+                            maxTouchMoveDist = finalDist
+                        }
 
                         var speed = 0f
                         velocityTracker?.let { tracker ->
@@ -868,7 +987,7 @@ class FloatingService : Service() {
                         velocityTracker = null
 
                         if (isPositionLocked) {
-                            val dotSwipeThreshold = cachedDotSwipeThresholdDp * density
+                            val dotSwipeThreshold = (cachedDotSwipeThresholdDp * density).coerceAtLeast(tapSlopPx)
                             val direction = SwipeGestureHelper.detectSwipeDirection(
                                 dx = finalDiffX,
                                 dy = finalDiffY,
@@ -878,11 +997,11 @@ class FloatingService : Service() {
                             )
                             if (direction != null) {
                                 executeSwipeGesture(direction, isSidebarOrigin = false)
-                            } else if (abs(finalDiffX) < dragDistanceThreshold && abs(finalDiffY) < dragDistanceThreshold && duration < clickTimeThreshold) {
+                            } else if (maxTouchMoveDist < dotSwipeThreshold && duration <= effectiveClickTimeMs) {
                                 handleDotClick()
                             }
                         } else {
-                            if (!isDragging || (abs(finalDiffX) < dragDistanceThreshold && abs(finalDiffY) < dragDistanceThreshold && duration < clickTimeThreshold)) {
+                            if (!isDragging || (maxTouchMoveDist <= tapSlopPx && duration <= effectiveClickTimeMs)) {
                                 lastX = params.x.coerceIn(0, maxX)
                                 lastY = params.y.coerceIn(0, maxY)
                                 handleDotClick()
@@ -909,15 +1028,32 @@ class FloatingService : Service() {
             if (::imgFloatingDot.isInitialized) {
                 imgFloatingDot.visibility = View.GONE
             }
+            floatingViewOwnerWm = null
             isFloatingViewAdded = false
             true
         } else {
             try {
                 floatingView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                windowManager.addView(floatingView, params)
+                targetWm.addView(floatingView, params)
+                floatingViewOwnerWm = targetWm
                 isFloatingViewAdded = true
                 true
             } catch (e: Exception) {
+                if (targetWm !== windowManager) {
+                    val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+                    params.type = fallbackType
+                    val ok = runCatching {
+                        windowManager.addView(floatingView, params)
+                        floatingViewOwnerWm = windowManager
+                        isFloatingViewAdded = true
+                    }.isSuccess
+                    if (ok) return true
+                }
                 Log.e("FloatingService", "Failed rendering floating dot overlay on display.", e)
                 isFloatingViewAdded = false
                 false
@@ -928,11 +1064,6 @@ class FloatingService : Service() {
     private fun handleDotClick() {
         if (activePopupWindow?.isShowing == true) {
             activePopupWindow?.dismiss()
-            return
-        }
-
-        val clickTime = System.currentTimeMillis()
-        if (clickTime - lastDismissTime < 60) {
             return
         }
 
@@ -1063,16 +1194,8 @@ class FloatingService : Service() {
         hideFloatingMenu()
         popupSessionJob = Job(serviceScope.coroutineContext[Job])
 
-        val anchorToken: View? = if (alignToEdge) {
-            sidebarView?.takeIf { it.isAttachedToWindow }
-                ?: (if (::imgFloatingDot.isInitialized && imgFloatingDot.isAttachedToWindow) imgFloatingDot else null)
-        } else {
-            (if (::imgFloatingDot.isInitialized && imgFloatingDot.isAttachedToWindow) imgFloatingDot else null)
-                ?: sidebarView?.takeIf { it.isAttachedToWindow }
-        }
-        if (anchorToken == null) {
-            Log.w("FloatingService", "Cannot show sidebar popup: overlay anchor view is not attached.")
-            return
+        if (!::windowManager.isInitialized) {
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         }
 
         try {
@@ -1094,15 +1217,15 @@ class FloatingService : Service() {
             val activeAccentColor = cachedAccentColorInt
             val iconPackStyle = cachedIconPackStyle
 
-            // Configure Menu Card container: hardware-accelerated + strictly consumes clicks inside bounds
+            // Configure Menu Card container: window already hardware-accelerated; avoid extra offscreen FBO stalling SurfaceSyncGroup
             val container = popupView.findViewById<LinearLayout>(R.id.ll_popup_container)
-            container.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             container.isClickable = true
             container.isFocusable = true
             container.setOnClickListener {
                 // Consume background card taps so they never leak to the outside rootBackdrop
             }
             applyPopupPanelStyle(container, iconPackStyle, activeAccentColor, currentDensity)
+            PanelIconStyleHelper.sanitizeSoftwareRipplesRecursively(popupView, iconPackStyle)
 
             // Bind unified tabs & tools identically for BOTH Floating Dot and Edge Sidebar
             bindSidebarTabs(popupView, activeAccentColor, currentDensity)
@@ -1171,13 +1294,23 @@ class FloatingService : Service() {
             }
 
             // Full-screen transparent backdrop root: ONLY outside taps dismiss the menu
-            val rootBackdrop = FrameLayout(this).apply {
+            val (primaryWm, topOverlayType) = resolveTopOverlayTarget()
+            val rootBackdrop = object : FrameLayout(this) {
+                override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+                    if (event?.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                        hideFloatingMenu()
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }.apply {
                 tag = "popup_root_backdrop"
                 setBackgroundColor(Color.TRANSPARENT)
                 clipChildren = false
                 clipToPadding = false
                 isClickable = true
                 isFocusable = true
+                isFocusableInTouchMode = true
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -1189,25 +1322,40 @@ class FloatingService : Service() {
             }
             rootBackdrop.addView(popupView, cardLp)
 
-            val popupWindow = PopupWindow(
-                rootBackdrop,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                true
-            )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                popupWindow.windowLayoutType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                popupWindow.windowLayoutType = WindowManager.LayoutParams.TYPE_PHONE
+            val fallbackType = SmartDotAccessibilityService.defaultAppOverlayType()
+            val menuParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                topOverlayType,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                dimAmount = 0f
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                setTitle("SmartDotShortcutsMenu")
             }
 
-            popupWindow.isClippingEnabled = false
-            popupWindow.isOutsideTouchable = false
-            popupWindow.isFocusable = true
-            popupWindow.inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
-            popupWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            val popupWindow = WindowManagerBackedPopupWindow(
+                hostRoot = rootBackdrop,
+                primaryWm = primaryWm,
+                primaryParams = menuParams,
+                fallbackWm = windowManager,
+                fallbackType = fallbackType
+            ).apply {
+                windowLayoutType = topOverlayType
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setIsLaidOutInScreen(true)
+                }
+                animationStyle = 0
+                isClippingEnabled = false
+                isOutsideTouchable = false
+                isFocusable = true
+                inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            }
 
             rootBackdrop.setOnClickListener {
                 hideFloatingMenu()
@@ -1250,9 +1398,9 @@ class FloatingService : Service() {
             }
             val swipeContainer = container as? BottomEdgeSwipeLinearLayout
             swipeContainer?.apply {
-                bottomSwipeThresholdPx = 60f
-                minClickSlopPx = 25f
-                bottomEdgeZoneHeightPx = 16f * currentDensity
+                bottomSwipeThresholdPx = 35f * currentDensity
+                minClickSlopPx = 12f * currentDensity
+                bottomEdgeZoneHeightPx = 24f * currentDensity
                 excludedRightCornerPx = 36f * currentDensity
                 onBottomSwipeUpClose = {
                     hideFloatingMenu()
@@ -1282,7 +1430,8 @@ class FloatingService : Service() {
             container.alpha = if (animDurationMs <= 0L) 1f else 0f
 
             activePopupWindow = popupWindow
-            popupWindow.showAtLocation(anchorToken, Gravity.TOP or Gravity.START, 0, 0)
+            popupWindow.showDirectly()
+            rootBackdrop.requestFocus()
 
             if (animDurationMs > 0L) {
                 container.animate()
@@ -1462,7 +1611,7 @@ class FloatingService : Service() {
                 adjustViewBounds = true
                 setColorFilter(inactiveTabColor, PorterDuff.Mode.SRC_IN)
                 setPadding(tabPadPx, tabPadPx, tabPadPx, tabPadPx)
-                background = getSystemDrawable(android.R.attr.selectableItemBackgroundBorderless)
+                background = PanelIconStyleHelper.buildBorderlessRippleDrawable(cachedIconPackStyle)
                 isClickable = true
                 isFocusable = true
                 contentDescription = "$actionName Tab Button"
@@ -1665,7 +1814,7 @@ class FloatingService : Service() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(horizontalPadPx, 0, horizontalPadPx, 0)
-                    background = getSystemDrawable(android.R.attr.selectableItemBackground)
+                    background = PanelIconStyleHelper.buildBoundedRippleDrawable(cachedIconPackStyle)
                     isClickable = true
                     isFocusable = true
                     tag = app.packageName
@@ -1888,24 +2037,38 @@ class FloatingService : Service() {
     }
 
     internal fun reassertSidebarAndDotOnTop() {
-        if (isShieldHidden || !::windowManager.isInitialized) return
+        if (isShieldHidden || !::windowManager.isInitialized || isServiceDestroyed) return
+        mainHandler.removeCallbacks(reassertTopRunnable)
+        mainHandler.post(reassertTopRunnable)
+    }
+
+    private fun performReassertSidebarAndDotOnTop() {
+        if (isShieldHidden || !::windowManager.isInitialized || isServiceDestroyed) return
         if (::floatingView.isInitialized && (isFloatingViewAdded || floatingView.isAttachedToWindow)) {
-            runCatching {
-                windowManager.removeView(floatingView)
-                windowManager.addView(floatingView, params)
+            val dotWm = floatingViewOwnerWm ?: windowManager
+            // Only re-stack when dot uses TYPE_APPLICATION_OVERLAY (Accessibility overlay is already OS-layered above app overlays)
+            if (dotWm === windowManager) {
+                runCatching {
+                    dotWm.removeView(floatingView)
+                    dotWm.addView(floatingView, params)
+                }
             }
         }
         val sbView = sidebarView
         val sbParams = sidebarParams
         if (sbView != null && sbParams != null && (isSidebarViewAdded || sbView.isAttachedToWindow)) {
-            runCatching {
-                windowManager.removeView(sbView)
-                windowManager.addView(sbView, sbParams)
+            val sbWm = sidebarViewOwnerWm ?: windowManager
+            if (sbWm === windowManager) {
+                runCatching {
+                    sbWm.removeView(sbView)
+                    sbWm.addView(sbView, sbParams)
+                }
             }
         }
     }
 
     private fun prewarmFloatingWebViews() {
+        if (isServiceDestroyed) return
         runCatching {
             val webViewDir = (applicationContext ?: this).getDir("webview", Context.MODE_PRIVATE)
             listOf("variations_seed", "variations_seed_new").forEach { name ->
@@ -1915,10 +2078,20 @@ class FloatingService : Service() {
                 }
             }
         }
+        // Stagger WebView prewarming across sequential main-thread messages so overlay SurfaceSyncGroups commit smoothly
         runCatching { getOrCreateCachedBrowserWebView() }
-        runCatching { getOrCreateCachedGoogleAiWebView() }
-        runCatching { FloatingMiniApps.prewarmMetaAiWebView(this@FloatingService) }
-        runCatching { FloatingMiniApps.prewarmWhatsAppWebView(this@FloatingService) }
+        mainHandler.post {
+            if (isServiceDestroyed) return@post
+            runCatching { getOrCreateCachedGoogleAiWebView() }
+            mainHandler.post {
+                if (isServiceDestroyed) return@post
+                runCatching { FloatingMiniApps.prewarmMetaAiWebView(this@FloatingService) }
+                mainHandler.post {
+                    if (isServiceDestroyed) return@post
+                    runCatching { FloatingMiniApps.prewarmWhatsAppWebView(this@FloatingService) }
+                }
+            }
+        }
     }
 
     private fun createPrewarmedWebView(initialUrl: String): WebView {
@@ -2078,16 +2251,18 @@ class FloatingService : Service() {
                     imgFloatingDot.visibility = View.GONE
                 }
                 if (isFloatingViewAdded || floatingView.isAttachedToWindow) {
-                    runCatching { windowManager.removeView(floatingView) }
+                    runCatching { (floatingViewOwnerWm ?: windowManager).removeView(floatingView) }
                 }
+                floatingViewOwnerWm = null
                 isFloatingViewAdded = false
             }
 
             sidebarView?.let { sb ->
                 sb.visibility = View.GONE
                 if (isSidebarViewAdded || sb.isAttachedToWindow) {
-                    runCatching { windowManager.removeView(sb) }
+                    runCatching { (sidebarViewOwnerWm ?: windowManager).removeView(sb) }
                 }
+                sidebarViewOwnerWm = null
                 isSidebarViewAdded = false
             }
 
@@ -2098,13 +2273,30 @@ class FloatingService : Service() {
                 }
             }
         } else {
+            val (targetWm, targetOverlayType) = resolveTopOverlayTarget()
             val dotEnabled = prefs.getBoolean("floating_dot_enabled", true)
             if (dotEnabled && ::floatingView.isInitialized && ::params.isInitialized) {
                 if (!isFloatingViewAdded && !floatingView.isAttachedToWindow) {
+                    params.type = targetOverlayType
                     runCatching {
                         floatingView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        windowManager.addView(floatingView, params)
+                        targetWm.addView(floatingView, params)
+                        floatingViewOwnerWm = targetWm
                         isFloatingViewAdded = true
+                    }.onFailure {
+                        if (targetWm !== windowManager) {
+                            params.type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                            } else {
+                                @Suppress("DEPRECATION")
+                                WindowManager.LayoutParams.TYPE_PHONE
+                            }
+                            runCatching {
+                                windowManager.addView(floatingView, params)
+                                floatingViewOwnerWm = windowManager
+                                isFloatingViewAdded = true
+                            }
+                        }
                     }
                 }
                 floatingView.visibility = View.VISIBLE
@@ -2119,10 +2311,26 @@ class FloatingService : Service() {
                 val sp = sidebarParams
                 if (sb != null && sp != null) {
                     if (!isSidebarViewAdded && !sb.isAttachedToWindow) {
+                        sp.type = targetOverlayType
                         runCatching {
                             sb.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                            windowManager.addView(sb, sp)
+                            targetWm.addView(sb, sp)
+                            sidebarViewOwnerWm = targetWm
                             isSidebarViewAdded = true
+                        }.onFailure {
+                            if (targetWm !== windowManager) {
+                                sp.type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    WindowManager.LayoutParams.TYPE_PHONE
+                                }
+                                runCatching {
+                                    windowManager.addView(sb, sp)
+                                    sidebarViewOwnerWm = windowManager
+                                    isSidebarViewAdded = true
+                                }
+                            }
                         }
                     }
                     sb.visibility = View.VISIBLE
@@ -2146,25 +2354,62 @@ class FloatingService : Service() {
     }
 
     private fun ensureEdgeSidebarVisibleForSystemUi() {
-        if (isShieldHidden) return
+        if (isShieldHidden || isServiceDestroyed) return
+        val (targetWm, targetOverlayType) = resolveTopOverlayTarget()
         val sidebarEnabled = prefs.getBoolean("sidebar_enabled", true)
         val sb = sidebarView ?: return
         val sp = sidebarParams ?: return
         if (sidebarEnabled) {
-            val screenHeight = resources.displayMetrics.heightPixels
+            val screenHeight = getCurrentScreenBoundsPx().second
             val navExclusionPx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(screenHeight / 8)
             val handleHeight = activeSidebarHeightPx.takeIf { it > 0 } ?: (130 * density).toInt()
             val yPercent = resolveSidebarVerticalPercent(prefs, screenHeight, handleHeight, navExclusionPx)
-            sp.y = computeSidebarY(yPercent, screenHeight, handleHeight, navExclusionPx)
+            val prevY = sp.y
+            val newY = computeSidebarY(yPercent, screenHeight, handleHeight, navExclusionPx)
+            sp.y = newY
+            if (sidebarViewOwnerWm !== targetWm || sp.type != targetOverlayType) {
+                if (isSidebarViewAdded || sb.isAttachedToWindow) {
+                    runCatching { (sidebarViewOwnerWm ?: windowManager).removeView(sb) }
+                }
+                isSidebarViewAdded = false
+                sp.type = targetOverlayType
+            }
             if (!isSidebarViewAdded && !sb.isAttachedToWindow) {
                 runCatching {
-                    sb.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    windowManager.addView(sb, sp)
+                    targetWm.addView(sb, sp)
+                    sidebarViewOwnerWm = targetWm
                     isSidebarViewAdded = true
+                }.onFailure {
+                    if (targetWm !== windowManager) {
+                        sp.type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                        } else {
+                            @Suppress("DEPRECATION")
+                            WindowManager.LayoutParams.TYPE_PHONE
+                        }
+                        runCatching {
+                            windowManager.addView(sb, sp)
+                            sidebarViewOwnerWm = windowManager
+                            isSidebarViewAdded = true
+                        }
+                    }
                 }
+            } else if (newY != prevY) {
+                runCatching { (sidebarViewOwnerWm ?: targetWm).updateViewLayout(sb, sp) }
             }
-            sb.visibility = View.VISIBLE
-            runCatching { windowManager.updateViewLayout(sb, sp) }
+            if (sb.visibility != View.VISIBLE) {
+                sb.visibility = View.VISIBLE
+            }
+        }
+        if (prefs.getBoolean("floating_dot_enabled", true) &&
+            ::floatingView.isInitialized &&
+            ::params.isInitialized
+        ) {
+            if (floatingViewOwnerWm !== targetWm || params.type != targetOverlayType) {
+                reattachOverlaysForAccessibilityTransition()
+            } else if (floatingView.visibility != View.VISIBLE) {
+                floatingView.visibility = View.VISIBLE
+            }
         }
     }
 
@@ -3511,6 +3756,15 @@ class FloatingService : Service() {
                         cutoutBitmap = cutoutBitmap,
                         stackNewInstance = true
                     )
+                    "meta_ai" -> FloatingMiniApps.openMetaAiInBrowser(
+                        context = this,
+                        manager = fwm,
+                        accentColor = accent,
+                        text = textOrQuery,
+                        question = question,
+                        cutoutBitmap = cutoutBitmap,
+                        stackNewInstance = true
+                    )
                     "floating_browser" -> {
                         if (cutoutBitmap != null) {
                             FloatingMiniApps.openGoogleImageSearchInBrowser(
@@ -4244,6 +4498,15 @@ class FloatingService : Service() {
     }
 
     private fun ensureAudioRecorderForeground(needsProjection: Boolean, needsMic: Boolean) {
+        if (!needsProjection &&
+            !needsMic &&
+            screenRecorderManager?.isRecording != true &&
+            FloatingAudioRecorder.state == FloatingAudioRecorder.RecorderState.IDLE &&
+            SmartDotAccessibilityService.isAccessibilityServiceEnabled(this)
+        ) {
+            clearIdleForegroundNotification()
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             if (needsProjection && FloatingAudioRecorder.hasActiveProjection()) {
@@ -4402,12 +4665,15 @@ class FloatingService : Service() {
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
             x = (12 * density).toInt()
             y = (80 * density).toInt()
+            setTitle("SmartDotStopRecordingPill")
         }
 
         stopRecordingPillView = pill
@@ -4732,12 +4998,15 @@ class FloatingService : Service() {
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = if (lastMusicMiniPillX != Int.MIN_VALUE) lastMusicMiniPillX else defaultX
             y = if (lastMusicMiniPillY != Int.MIN_VALUE) lastMusicMiniPillY else defaultY
+            setTitle("SmartDotMusicMiniPill")
         }
 
         val dragListener = object : View.OnTouchListener {
@@ -4835,7 +5104,9 @@ class FloatingService : Service() {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             )
         } else {
@@ -4844,9 +5115,13 @@ class FloatingService : Service() {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             )
+        }.apply {
+            setTitle("SmartDotAccessibilityDialog")
         }
 
         dialogView.findViewById<View>(R.id.btn_cancel).setOnClickListener {
@@ -4941,9 +5216,13 @@ class FloatingService : Service() {
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            setTitle("SmartDotScreenshotFlash")
+        }
 
         try {
             windowManager.addView(flash, flashParams)
@@ -5116,14 +5395,17 @@ class FloatingService : Service() {
         }
 
         val dotParams = imgFloatingDot.layoutParams
-        dotParams.width = targetWidthPx
-        dotParams.height = targetHeightPx
-        imgFloatingDot.layoutParams = dotParams
+        val sizeChanged = dotParams.width != targetWidthPx || dotParams.height != targetHeightPx
+        if (sizeChanged) {
+            dotParams.width = targetWidthPx
+            dotParams.height = targetHeightPx
+            imgFloatingDot.layoutParams = dotParams
+        }
         imgFloatingDot.alpha = alpha
         imgFloatingDot.tag = "dot_style_$dotStyle"
 
-        if (::floatingView.isInitialized && (isFloatingViewAdded || floatingView.isAttachedToWindow)) {
-            runCatching { windowManager.updateViewLayout(floatingView, params) }
+        if (sizeChanged && ::floatingView.isInitialized && (isFloatingViewAdded || floatingView.isAttachedToWindow)) {
+            runCatching { (floatingViewOwnerWm ?: windowManager).updateViewLayout(floatingView, params) }
         }
     }
 
@@ -5134,15 +5416,7 @@ class FloatingService : Service() {
         if (!dotEnabled && !sidebarEnabled) {
             isRunning = false
             detachFloatingDot()
-            sidebarView?.let {
-                try {
-                    windowManager.removeView(it)
-                } catch (_: Exception) {}
-                sidebarView = null
-                sidebarPillView = null
-                sidebarParams = null
-                activeSidebarEdge = null
-            }
+            removeSidebarViewInternal()
             stopSelf()
             return
         }
@@ -5202,10 +5476,11 @@ class FloatingService : Service() {
         sidebarView?.let {
             if (isSidebarViewAdded || it.isAttachedToWindow) {
                 try {
-                    windowManager.removeView(it)
+                    (sidebarViewOwnerWm ?: windowManager).removeView(it)
                 } catch (_: Exception) {}
             }
         }
+        sidebarViewOwnerWm = null
         isSidebarViewAdded = false
         sidebarView = null
         sidebarPillView = null
@@ -5313,25 +5588,41 @@ class FloatingService : Service() {
             activeSidebarEdge == sidebarEdge &&
             (existingContainer.isAttachedToWindow || isRunning)
         ) {
-            existingParams.width = touchWidthPx
-            existingParams.height = handleHeight
-            existingParams.gravity = if (sidebarEdge == "Right") {
+            val prevW = existingParams.width
+            val prevH = existingParams.height
+            val prevGravity = existingParams.gravity
+            val prevX = existingParams.x
+            val prevY = existingParams.y
+            val newGravity = if (sidebarEdge == "Right") {
                 Gravity.TOP or Gravity.END
             } else {
                 Gravity.TOP or Gravity.START
             }
+            existingParams.width = touchWidthPx
+            existingParams.height = handleHeight
+            existingParams.gravity = newGravity
             existingParams.x = 0
             existingParams.y = targetSidebarY
+            val layoutChanged = prevW != touchWidthPx ||
+                prevH != handleHeight ||
+                prevGravity != newGravity ||
+                prevX != 0 ||
+                prevY != targetSidebarY
 
             val pillLp = (existingPill.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(visualPillWidthPx, FrameLayout.LayoutParams.MATCH_PARENT, pillGravity)
-            pillLp.width = visualPillWidthPx
-            pillLp.height = FrameLayout.LayoutParams.MATCH_PARENT
-            pillLp.gravity = pillGravity
-            existingPill.layoutParams = pillLp
+            if (pillLp.width != visualPillWidthPx ||
+                pillLp.height != FrameLayout.LayoutParams.MATCH_PARENT ||
+                pillLp.gravity != pillGravity
+            ) {
+                pillLp.width = visualPillWidthPx
+                pillLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+                pillLp.gravity = pillGravity
+                existingPill.layoutParams = pillLp
+            }
             existingPill.background = buildSidebarPillBackground(activeColor, visualPillWidthPx, sidebarStyle, sidebarEdge)
             existingContainer.alpha = targetIdleAlpha
-            if (!isShieldHidden) {
+            if (!isShieldHidden && existingContainer.visibility != View.VISIBLE) {
                 existingContainer.visibility = View.VISIBLE
             }
 
@@ -5340,12 +5631,17 @@ class FloatingService : Service() {
                 inwardIsRight = (sidebarEdge != "Right")
             }
 
-            runCatching { windowManager.updateViewLayout(existingContainer, existingParams) }
+            if (layoutChanged) {
+                runCatching { (sidebarViewOwnerWm ?: windowManager).updateViewLayout(existingContainer, existingParams) }
+            }
+            reattachOverlaysForAccessibilityTransition()
             return
         }
 
         // Rebuild cleanly if edge flipped or view doesn't exist yet
         removeSidebarViewInternal()
+
+        val (targetWm, targetOverlayType) = resolveTopOverlayTarget()
 
         val pillView = View(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -5365,16 +5661,12 @@ class FloatingService : Service() {
         val sparams = WindowManager.LayoutParams(
             touchWidthPx,
             handleHeight,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            },
+            targetOverlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = if (sidebarEdge == "Right") {
@@ -5384,6 +5676,7 @@ class FloatingService : Service() {
             }
             y = targetSidebarY
             x = 0
+            setTitle("SmartDotEdgeSidebar")
         }
 
         val detector = EdgeGestureDetector(
@@ -5456,6 +5749,7 @@ class FloatingService : Service() {
         activeSidebarEdge = sidebarEdge
 
         if (isShieldHidden) {
+            sidebarViewOwnerWm = null
             isSidebarViewAdded = false
             handle.visibility = View.GONE
             return
@@ -5463,10 +5757,26 @@ class FloatingService : Service() {
 
         try {
             handle.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            windowManager.addView(handle, sparams)
+            targetWm.addView(handle, sparams)
+            sidebarViewOwnerWm = targetWm
             isSidebarViewAdded = true
         } catch (e: Exception) {
+            if (targetWm !== windowManager) {
+                sparams.type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+                val fallbackOk = runCatching {
+                    windowManager.addView(handle, sparams)
+                    sidebarViewOwnerWm = windowManager
+                    isSidebarViewAdded = true
+                }.isSuccess
+                if (fallbackOk) return
+            }
             Log.e("FloatingService", "Failed rendering sidebar overlay", e)
+            sidebarViewOwnerWm = null
             isSidebarViewAdded = false
             sidebarView = null
             sidebarPillView = null
@@ -5504,6 +5814,8 @@ class FloatingService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
         isRunning = false
         if (isPrefListenerRegistered && ::prefs.isInitialized) {
@@ -5517,6 +5829,7 @@ class FloatingService : Service() {
         SmartDotAccessibilityService.onShieldStateChangedListener = null
         SmartDotAccessibilityService.onSystemUiOverlayEventListener = null
         SmartDotAccessibilityService.onAccessibilityConnectionChangedListener = null
+        SmartDotAccessibilityService.onReleaseIdleScreenProjectionListener = null
         serviceScope.cancel()
 
         if (isShakeListenerRegistered) {
@@ -5579,6 +5892,7 @@ class FloatingService : Service() {
         screenTextCopyController = null
         screenTranslateController?.release()
         screenTranslateController = null
+        ScreenTranslateHelper.closeShared()
 
         popupSessionJob?.cancel()
         popupSessionJob = null
@@ -5588,23 +5902,88 @@ class FloatingService : Service() {
 
         if (::floatingView.isInitialized && ::windowManager.isInitialized) {
             try {
-                windowManager.removeView(floatingView)
+                (floatingViewOwnerWm ?: windowManager).removeView(floatingView)
             } catch (e: Exception) {
                 Log.e("FloatingService", "Removing floating dot fail", e)
             }
         }
+        floatingViewOwnerWm = null
         isFloatingViewAdded = false
 
         sidebarView?.let {
             try {
-                windowManager.removeView(it)
+                (sidebarViewOwnerWm ?: windowManager).removeView(it)
             } catch (e: Exception) {
                 Log.e("FloatingService", "Removing sidebar handle fail", e)
             }
         }
+        sidebarViewOwnerWm = null
         sidebarView = null
         sidebarPillView = null
         sidebarParams = null
         activeSidebarEdge = null
+    }
+
+    /**
+     * Hosts the Floating Shortcuts Menu directly on the target WindowManager
+     * (TYPE_ACCESSIBILITY_OVERLAY when Accessibility Service is connected, with clean fallback to
+     * TYPE_APPLICATION_OVERLAY) without passing a child view's IWindow token through
+     * PopupWindow.showAtLocation(), eliminating BadTokenException when opening from either the
+     * Edge Sidebar or the Floating Dot.
+     */
+    private class WindowManagerBackedPopupWindow(
+        private val hostRoot: FrameLayout,
+        private val primaryWm: WindowManager,
+        private val primaryParams: WindowManager.LayoutParams,
+        private val fallbackWm: WindowManager,
+        private val fallbackType: Int
+    ) : PopupWindow(
+        hostRoot,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        true
+    ) {
+        private var showingFlag = false
+        private var attachedWm: WindowManager? = null
+        private var dismissCallback: OnDismissListener? = null
+
+        override fun getContentView(): View = hostRoot
+
+        override fun isShowing(): Boolean = showingFlag
+
+        override fun setOnDismissListener(onDismissListener: OnDismissListener?) {
+            dismissCallback = onDismissListener
+        }
+
+        fun showDirectly() {
+            if (showingFlag) return
+            hostRoot.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            try {
+                primaryWm.addView(hostRoot, primaryParams)
+                attachedWm = primaryWm
+            } catch (e: Exception) {
+                if (primaryWm !== fallbackWm || primaryParams.type != fallbackType) {
+                    primaryParams.type = fallbackType
+                    windowLayoutType = fallbackType
+                    fallbackWm.addView(hostRoot, primaryParams)
+                    attachedWm = fallbackWm
+                } else {
+                    throw e
+                }
+            }
+            showingFlag = true
+        }
+
+        override fun dismiss() {
+            if (!showingFlag) return
+            showingFlag = false
+            val wm = attachedWm
+            attachedWm = null
+            if (wm != null) {
+                runCatching { wm.removeViewImmediate(hostRoot) }
+                    .onFailure { runCatching { wm.removeView(hostRoot) } }
+            }
+            dismissCallback?.onDismiss()
+        }
     }
 }

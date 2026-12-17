@@ -96,7 +96,13 @@ class ScreenTranslateController(
         }
 
         activeTargetLanguage = targetLanguage ?: getSavedTargetLanguage()
-        activeOnlineMode = getSavedOnlineMode()
+        val helper = getTranslateHelper()
+        activeOnlineMode = when {
+            ScreenTranslateHelper.testInternetAvailableOverride != null ->
+                ScreenTranslateHelper.testInternetAvailableOverride == true
+            helper.hasCustomOnlineTranslator() -> getSavedOnlineMode()
+            else -> ScreenTranslateHelper.isInternetAvailable(context)
+        }
         isActive = true
         dismissActivePopup()
         setHostOverlaysVisible(false)
@@ -106,6 +112,9 @@ class ScreenTranslateController(
             scanAndShowOverlay()
         }, CAPTURE_HIDE_DELAY_MS)
     }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun isOnlineModeActive(): Boolean = activeOnlineMode
 
     private fun triggerRescan() {
         isActive = true
@@ -144,9 +153,10 @@ class ScreenTranslateController(
                 val ocrParagraphNodes = try {
                     val ocr = getOrCreateOcrHelper()
                         .recognizeInMemoryBitmap(capturedBitmap, targetW, targetH)
-                    ocr.blockNodes.ifEmpty {
-                        ScreenOcrHelper.groupLinesIntoParagraphBlocks(ocr.lineNodes)
-                    }.ifEmpty { ocr.lineNodes }
+                    val baseNodes = ocr.lineNodes.ifEmpty { ocr.blockNodes }
+                    ScreenTranslateHelper.mergeNodesIntoCompleteSentences(baseNodes)
+                        .ifEmpty { ocr.blockNodes }
+                        .ifEmpty { ocr.lineNodes }
                 } catch (e: Exception) {
                     Log.w(TAG, "ML Kit OCR for translation failed; falling back to accessibility nodes", e)
                     emptyList()
@@ -185,11 +195,8 @@ class ScreenTranslateController(
         }
 
         val visibleTextNodes = nodes.filter { it.hasVisibleText }.ifEmpty { nodes }
-        val groupedNodes = if (activeOnlineMode) {
-            ScreenOcrHelper.groupLinesIntoParagraphBlocks(visibleTextNodes).ifEmpty { visibleTextNodes }
-        } else {
-            visibleTextNodes
-        }
+        val groupedNodes = ScreenTranslateHelper.mergeNodesIntoCompleteSentences(visibleTextNodes)
+            .ifEmpty { visibleTextNodes }
         presentTranslateNodes(groupedNodes)
     }
 

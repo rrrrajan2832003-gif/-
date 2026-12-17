@@ -18,6 +18,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -494,11 +495,68 @@ object PanelIconStyleHelper {
         }
     }
 
+    internal class SafeRippleDrawable(
+        rippleColor: ColorStateList,
+        private val contentDrawable: Drawable?,
+        maskDrawable: Drawable?,
+        private val fallbackPressedColor: Int
+    ) : RippleDrawable(rippleColor, contentDrawable, maskDrawable) {
+
+        private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = fallbackPressedColor
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (canvas.isHardwareAccelerated) {
+                super.draw(canvas)
+                return
+            }
+            contentDrawable?.let {
+                it.bounds = bounds
+                it.draw(canvas)
+            }
+            val pressedOrFocused = state.any {
+                it == android.R.attr.state_pressed || it == android.R.attr.state_focused
+            }
+            if (pressedOrFocused && !bounds.isEmpty) {
+                canvas.drawRect(bounds, fallbackPaint)
+            }
+        }
+    }
+
     fun buildBorderlessRippleDrawable(style: String): RippleDrawable {
-        val rippleColor = ColorStateList.valueOf(
-            if (isLightPanelStyle(style)) Color.argb(40, 15, 23, 42) else Color.argb(64, 255, 255, 255)
-        )
-        return RippleDrawable(rippleColor, null, null)
+        val rawColor = if (isLightPanelStyle(style)) Color.argb(40, 15, 23, 42) else Color.argb(64, 255, 255, 255)
+        val rippleColor = ColorStateList.valueOf(rawColor)
+        return SafeRippleDrawable(rippleColor, null, null, rawColor)
+    }
+
+    fun buildBoundedRippleDrawable(style: String, content: Drawable? = null): RippleDrawable {
+        val rawColor = if (isLightPanelStyle(style)) Color.argb(40, 15, 23, 42) else Color.argb(64, 255, 255, 255)
+        val rippleColor = ColorStateList.valueOf(rawColor)
+        val mask = content ?: GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.WHITE)
+        }
+        return SafeRippleDrawable(rippleColor, content, mask, rawColor)
+    }
+
+    fun sanitizeSoftwareRipplesRecursively(view: View, style: String = DEFAULT_STYLE) {
+        val bg = view.background
+        if (bg is RippleDrawable && bg !is SafeRippleDrawable) {
+            val layerCount = runCatching { bg.numberOfLayers }.getOrDefault(0)
+            val content = if (layerCount > 0) runCatching { bg.getDrawable(0) }.getOrNull() else null
+            view.background = if (content != null) {
+                buildBoundedRippleDrawable(style, content)
+            } else {
+                buildBorderlessRippleDrawable(style)
+            }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                sanitizeSoftwareRipplesRecursively(view.getChildAt(i), style)
+            }
+        }
     }
 
     fun buildIconBadgeDrawable(
@@ -872,10 +930,9 @@ object PanelIconStyleHelper {
             }
         }
 
-        val rippleColor = ColorStateList.valueOf(
-            if (isLightPanelStyle(style)) Color.argb(40, 15, 23, 42) else Color.argb(64, 255, 255, 255)
-        )
-        return RippleDrawable(rippleColor, baseDrawable, null)
+        val rawRippleColor = if (isLightPanelStyle(style)) Color.argb(40, 15, 23, 42) else Color.argb(64, 255, 255, 255)
+        val rippleColor = ColorStateList.valueOf(rawRippleColor)
+        return SafeRippleDrawable(rippleColor, baseDrawable, null, rawRippleColor)
     }
 
     /**

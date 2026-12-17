@@ -391,8 +391,8 @@ class EdgeGestureDetector(
                         handleValidTapRelease(now)
                         return true
                     }
-                    // Movement < 80px between 200ms..500ms: fall back cleanly to tap check if stationary
-                    if (elapsed < LONG_PRESS_MIN_DURATION_MS && maxDistanceFromStart < 24f * density.coerceAtLeast(1f)) {
+                    // Movement < 80px between 200ms..500ms: fall back cleanly to tap check so slight thumb jitter never swallows taps
+                    if (elapsed < LONG_PRESS_MIN_DURATION_MS) {
                         handleValidTapRelease(now)
                     }
                     return true

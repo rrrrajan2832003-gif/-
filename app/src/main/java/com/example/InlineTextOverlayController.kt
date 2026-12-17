@@ -59,6 +59,7 @@ class InlineTextOverlayController(
     }
 
     private var overlayView: View? = null
+    private var activeOverlayWindowManager: WindowManager? = null
     private var selectionView: InlineTextSelectionView? = null
     private var controlsPillView: LinearLayout? = null
     private var targetLangChipView: TextView? = null
@@ -124,6 +125,8 @@ class InlineTextOverlayController(
         onCutoutBrowserAiClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int, question: String) -> Unit)? = null,
         onCopyFullImageToClipboardClicked: (() -> Unit)? = null,
         onCutoutCopyImageToClipboardClicked: ((cutoutRect: RectF, viewW: Int, viewH: Int) -> Unit)? = null,
+        onMetaAiTextClicked: ((text: String, question: String) -> Unit)? = null,
+        onCutoutMetaAiClicked: ((cutoutRect: RectF, overlappingNodes: List<SmartDotAccessibilityService.ScreenTextNode>, viewW: Int, viewH: Int, question: String) -> Unit)? = null,
         hideControlsUntilNodesReady: Boolean = false
     ) {
         val refs = setupBaseOverlay(
@@ -159,7 +162,9 @@ class InlineTextOverlayController(
             onWordBrowserAiClicked = onWordBrowserAiClicked,
             onCutoutBrowserAiClicked = onCutoutBrowserAiClicked,
             onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked,
-            onCutoutCopyImageToClipboardClicked = onCutoutCopyImageToClipboardClicked
+            onCutoutCopyImageToClipboardClicked = onCutoutCopyImageToClipboardClicked,
+            onMetaAiTextClicked = onMetaAiTextClicked,
+            onCutoutMetaAiClicked = onCutoutMetaAiClicked
         ) ?: return
 
         val (root, selView, controlsPill, wordActionBar, copyBtn) = refs
@@ -341,7 +346,9 @@ class InlineTextOverlayController(
         onWordBrowserAiClicked: ((String, String) -> Unit)? = null,
         onCutoutBrowserAiClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null,
         onCopyFullImageToClipboardClicked: (() -> Unit)? = null,
-        onCutoutCopyImageToClipboardClicked: ((RectF, Int, Int) -> Unit)? = null
+        onCutoutCopyImageToClipboardClicked: ((RectF, Int, Int) -> Unit)? = null,
+        onMetaAiTextClicked: ((String, String) -> Unit)? = null,
+        onCutoutMetaAiClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)? = null
     ): BaseOverlayRefs? {
         dismissInternal()
 
@@ -412,32 +419,10 @@ class InlineTextOverlayController(
             PanelIconStyleHelper.resolvePanelAccentColor(activePanelStyle, accentColor, useCustomAccent)
         }
 
-        fun applyModeChipStyle(online: Boolean) {
-            if (online) {
-                btnModeToggle.text = context.getString(R.string.screen_translate_mode_online)
-                btnModeToggle.setTextColor(
-                    if (isLightPanel) Color.parseColor("#047857") else Color.parseColor("#34D399")
-                )
-            } else {
-                btnModeToggle.text = context.getString(R.string.screen_translate_mode_offline)
-                btnModeToggle.setTextColor(
-                    if (isLightPanel) Color.parseColor("#475569") else Color.parseColor("#94A3B8")
-                )
-            }
-        }
-
         if (mode == OverlayMode.TRANSLATE) {
-            btnModeToggle.visibility = View.VISIBLE
-            applyModeChipStyle(currentOnlineMode)
-            btnModeToggle.setOnClickListener {
-                langDropdown.visibility = View.GONE
-                currentOnlineMode = !currentOnlineMode
-                applyModeChipStyle(currentOnlineMode)
-                selView.clearSelection()
-                statusPill.text = context.getString(R.string.screen_translate_translating)
-                statusPill.visibility = View.VISIBLE
-                onTranslationModeToggled?.invoke(currentOnlineMode)
-            }
+            btnModeToggle.visibility = View.GONE
+            @Suppress("UNUSED_VARIABLE")
+            val unusedModeCb = onTranslationModeToggled
 
             btnLangChip.visibility = View.VISIBLE
             btnLangChip.text = "$currentTargetLanguage ▾"
@@ -613,7 +598,8 @@ class InlineTextOverlayController(
                     onShareTextClicked = onShareTextClicked,
                     onFullScreenTranslateClicked = onFullScreenTranslateClicked,
                     onWordGoogleTranslateClicked = onWordGoogleTranslateClicked,
-                    onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked
+                    onCopyFullImageToClipboardClicked = onCopyFullImageToClipboardClicked,
+                    onMetaAiTextClicked = onMetaAiTextClicked
                 )
             }
             if (index < wordTopRowCount) wordRow1.addView(btn) else wordRow2.addView(btn)
@@ -720,6 +706,7 @@ class InlineTextOverlayController(
                     onFullScreenTranslateClicked = onFullScreenTranslateClicked,
                     onCutoutGoogleTranslateClicked = onCutoutGoogleTranslateClicked,
                     onCutoutCopyImageToClipboardClicked = onCutoutCopyImageToClipboardClicked,
+                    onCutoutMetaAiClicked = onCutoutMetaAiClicked,
                     onDismiss = onDismiss
                 )
             }
@@ -786,13 +773,17 @@ class InlineTextOverlayController(
                 lp.marginEnd = sysBars.right + (12 * density).toInt()
                 controlsPill.layoutParams = lp
             }
+            (btnModeToggle.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = sysBars.top + (10 * density).toInt()
+                btnModeToggle.layoutParams = lp
+            }
             (langDropdown.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = sysBars.top + (62 * density).toInt()
                 lp.marginEnd = sysBars.right + (12 * density).toInt()
                 langDropdown.layoutParams = lp
             }
             (statusPill.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                lp.topMargin = sysBars.top + (64 * density).toInt()
+                lp.topMargin = sysBars.top + (52 * density).toInt()
                 statusPill.layoutParams = lp
             }
             insets
@@ -882,26 +873,23 @@ class InlineTextOverlayController(
             }
         }
 
-        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
         val overlayParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             0,
             0,
-            layoutType,
+            SmartDotAccessibilityService.defaultAppOverlayType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            dimAmount = 0f
+            flags = flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            setTitle("SmartDotInlineOcr")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -934,7 +922,12 @@ class InlineTextOverlayController(
 
         return try {
             root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            windowManager.addView(root, overlayParams)
+            PanelIconStyleHelper.sanitizeSoftwareRipplesRecursively(root)
+            activeOverlayWindowManager = SmartDotAccessibilityService.addViewOnTopWithFallback(
+                fallbackWindowManager = windowManager,
+                view = root,
+                params = overlayParams
+            )
             ViewCompat.requestApplyInsets(root)
             registerRotationAndScreenOffWatchers()
             BaseOverlayRefs(root, selView, controlsPill, wordActionBar, copyBtn)
@@ -1013,7 +1006,8 @@ class InlineTextOverlayController(
         onShareTextClicked: ((String) -> Unit)?,
         onFullScreenTranslateClicked: (() -> Unit)?,
         onWordGoogleTranslateClicked: ((String) -> Unit)?,
-        onCopyFullImageToClipboardClicked: (() -> Unit)?
+        onCopyFullImageToClipboardClicked: (() -> Unit)?,
+        onMetaAiTextClicked: ((String, String) -> Unit)?
     ) {
         val chosen = activeCopyableText.trim()
         when (action) {
@@ -1030,37 +1024,12 @@ class InlineTextOverlayController(
                     onSpeakClicked?.invoke(chosen)
                 }
             }
-            SelectionToolbarHelper.ToolbarAction.TRANSLATE -> {
-                if (chosen.isEmpty()) return
-                tvWordTranslated.text = context.getString(R.string.screen_translate_translating)
-                wordTranslateBubble.visibility = View.VISIBLE
-                wordTranslateBubble.bringToFront()
-                currentAnchorRect?.let { anchor ->
-                    positionTranslateBubbleAboveBar(
-                        root = root,
-                        controlsPill = controlsPill,
-                        translateBubble = wordTranslateBubble,
-                        activeBar = wordActionBarView,
-                        anchorRect = anchor,
-                        density = density
-                    )
-                }
-                onTranslateWordRequested?.invoke(chosen) { translated ->
-                    if (overlayView != null) {
-                        tvWordTranslated.text = translated
-                        wordTranslateBubble.visibility = View.VISIBLE
-                        wordTranslateBubble.bringToFront()
-                        currentAnchorRect?.let { anchor ->
-                            positionTranslateBubbleAboveBar(
-                                root = root,
-                                controlsPill = controlsPill,
-                                translateBubble = wordTranslateBubble,
-                                activeBar = wordActionBarView,
-                                anchorRect = anchor,
-                                density = density
-                            )
-                        }
-                    }
+            SelectionToolbarHelper.ToolbarAction.META_AI -> {
+                if (chosen.isNotEmpty() || question.isNotEmpty()) {
+                    val dismissCb = activeDismissCallback
+                    dismissInternal()
+                    onMetaAiTextClicked?.invoke(chosen, question)
+                    dismissCb?.invoke()
                 }
             }
             SelectionToolbarHelper.ToolbarAction.SEARCH -> {
@@ -1153,6 +1122,7 @@ class InlineTextOverlayController(
         onFullScreenTranslateClicked: (() -> Unit)?,
         onCutoutGoogleTranslateClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int) -> Unit)?,
         onCutoutCopyImageToClipboardClicked: ((RectF, Int, Int) -> Unit)?,
+        onCutoutMetaAiClicked: ((RectF, List<SmartDotAccessibilityService.ScreenTextNode>, Int, Int, String) -> Unit)?,
         onDismiss: () -> Unit
     ) {
         when (action) {
@@ -1162,37 +1132,10 @@ class InlineTextOverlayController(
             SelectionToolbarHelper.ToolbarAction.SPEAK -> {
                 onCutoutSpeakClicked?.invoke(box, overlapping, viewW, viewH)
             }
-            SelectionToolbarHelper.ToolbarAction.TRANSLATE -> {
-                tvWordTranslated.text = context.getString(R.string.screen_translate_translating)
-                wordTranslateBubble.visibility = View.VISIBLE
-                wordTranslateBubble.bringToFront()
-                positionTranslateBubbleAboveBar(
-                    root = root,
-                    controlsPill = controlsPill,
-                    translateBubble = wordTranslateBubble,
-                    activeBar = cutoutActionBarView,
-                    anchorRect = box,
-                    density = density
-                )
-                onCutoutTranslateRequested?.invoke(box, overlapping, viewW, viewH) { translated ->
-                    if (overlayView != null) {
-                        if (translated.isNullOrBlank()) {
-                            wordTranslateBubble.visibility = View.GONE
-                        } else {
-                            tvWordTranslated.text = translated
-                            wordTranslateBubble.visibility = View.VISIBLE
-                            wordTranslateBubble.bringToFront()
-                            positionTranslateBubbleAboveBar(
-                                root = root,
-                                controlsPill = controlsPill,
-                                translateBubble = wordTranslateBubble,
-                                activeBar = cutoutActionBarView,
-                                anchorRect = box,
-                                density = density
-                            )
-                        }
-                    }
-                }
+            SelectionToolbarHelper.ToolbarAction.META_AI -> {
+                dismissInternal()
+                onCutoutMetaAiClicked?.invoke(box, overlapping, viewW, viewH, question)
+                onDismiss()
             }
             SelectionToolbarHelper.ToolbarAction.SEARCH -> {
                 dismissInternal()
@@ -1347,7 +1290,7 @@ class InlineTextOverlayController(
         return when (action) {
             SelectionToolbarHelper.ToolbarAction.COPY -> R.id.btn_inline_ocr_copy
             SelectionToolbarHelper.ToolbarAction.SPEAK -> R.id.btn_inline_word_speak
-            SelectionToolbarHelper.ToolbarAction.TRANSLATE -> R.id.btn_inline_word_translate
+            SelectionToolbarHelper.ToolbarAction.META_AI -> R.id.btn_inline_word_meta_ai
             SelectionToolbarHelper.ToolbarAction.SEARCH -> R.id.btn_inline_word_search
             SelectionToolbarHelper.ToolbarAction.SAVE_IMAGE -> R.id.btn_inline_word_save_full
             SelectionToolbarHelper.ToolbarAction.GOOGLE_AI_MODE -> R.id.btn_inline_word_ai_mode
@@ -1364,7 +1307,7 @@ class InlineTextOverlayController(
         return when (action) {
             SelectionToolbarHelper.ToolbarAction.COPY -> R.id.btn_cutout_copy_text
             SelectionToolbarHelper.ToolbarAction.SPEAK -> R.id.btn_cutout_speak
-            SelectionToolbarHelper.ToolbarAction.TRANSLATE -> R.id.btn_cutout_translate
+            SelectionToolbarHelper.ToolbarAction.META_AI -> R.id.btn_cutout_meta_ai
             SelectionToolbarHelper.ToolbarAction.SEARCH -> R.id.btn_cutout_visual_search
             SelectionToolbarHelper.ToolbarAction.SAVE_IMAGE -> R.id.btn_cutout_save
             SelectionToolbarHelper.ToolbarAction.GOOGLE_AI_MODE -> R.id.btn_cutout_ai_mode
@@ -1640,12 +1583,14 @@ class InlineTextOverlayController(
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.hideSoftInputFromWindow(view.windowToken, 0)
             }
+            val ownerWm = activeOverlayWindowManager ?: windowManager
             try {
-                windowManager.removeView(view)
+                ownerWm.removeView(view)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed removing transparent overlay", e)
             }
         }
+        activeOverlayWindowManager = null
         keyboardLayoutListener = null
         preKeyboardWordTopMargin = null
         preKeyboardCutoutTopMargin = null

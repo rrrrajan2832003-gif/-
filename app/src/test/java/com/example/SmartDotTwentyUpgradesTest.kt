@@ -521,7 +521,7 @@ class SmartDotTwentyUpgradesTest {
         val prefs = appContext.getSharedPreferences(SelectionToolbarHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val expectedOrder = listOf(
             ToolbarAction.SHARE,
-            ToolbarAction.TRANSLATE,
+            ToolbarAction.META_AI,
             ToolbarAction.FLOATING_BROWSER,
             ToolbarAction.CHATGPT,
             ToolbarAction.SEARCH,
