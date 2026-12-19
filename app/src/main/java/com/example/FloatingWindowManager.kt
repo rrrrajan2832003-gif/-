@@ -828,13 +828,26 @@ class FloatingWindowManager(
             val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) || imeBottom > 0
-            val desiredBottomPadding = if (managed.isMaximized && imeVisible) {
-                (imeBottom - navBottom).coerceAtLeast(0)
-            } else {
-                0
-            }
-            if (v.paddingBottom != desiredBottomPadding) {
-                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, desiredBottomPadding)
+            applySystemBarVisibility(v)
+            if (managed.isMaximized) {
+                val targetHeight = computeAvailableVisibleFrameHeightPx(
+                    managed = managed,
+                    imeVisible = imeVisible,
+                    imeBottomOverride = imeBottom,
+                    navBottomOverride = navBottom
+                )
+                val statusBarH = getSystemBarInsets(v).top
+                if (managed.layoutParams.y != statusBarH || managed.layoutParams.height != targetHeight) {
+                    managed.layoutParams.y = statusBarH
+                    managed.layoutParams.height = targetHeight
+                    applyOverlaySystemBarFlags(managed.layoutParams, v)
+                    updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
+                }
+                if (v.paddingBottom != 0) {
+                    v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, 0)
+                }
+            } else if (v.paddingBottom != 0) {
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, 0)
             }
             if (imeVisible != lastImeVisible) {
                 lastImeVisible = imeVisible
@@ -1110,7 +1123,20 @@ class FloatingWindowManager(
         return true
     }
 
-    private fun applyOverlaySystemBarFlags(lp: WindowManager.LayoutParams) {
+    @Suppress("DEPRECATION")
+    private fun applySystemBarVisibility(view: View?) {
+        view ?: return
+        val forbiddenFlags = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN
+        val cleaned = view.systemUiVisibility and forbiddenFlags.inv()
+        if (view.systemUiVisibility != cleaned) {
+            view.systemUiVisibility = cleaned
+        }
+    }
+
+    private fun applyOverlaySystemBarFlags(lp: WindowManager.LayoutParams, anchorView: View? = null) {
         lp.flags = lp.flags and
             WindowManager.LayoutParams.FLAG_FULLSCREEN.inv() and
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
@@ -1118,6 +1144,34 @@ class FloatingWindowManager(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             lp.fitInsetsTypes = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
         }
+        applySystemBarVisibility(anchorView)
+    }
+
+    internal fun computeAvailableVisibleFrameHeightPx(
+        managed: ManagedWindow,
+        imeVisible: Boolean,
+        imeBottomOverride: Int? = null,
+        navBottomOverride: Int? = null
+    ): Int {
+        val metrics = context.resources.displayMetrics
+        val sysInsets = getSystemBarInsets(managed.rootView)
+        val statusBarH = sysInsets.top
+        val navBarH = maxOf(sysInsets.bottom, navBottomOverride ?: 0)
+        val rootInsets = ViewCompat.getRootWindowInsets(managed.rootView)
+        val imeBottom = imeBottomOverride ?: rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        val screenH = metrics.heightPixels.coerceAtLeast(320)
+
+        var safeBottom = screenH - navBarH
+        if (imeVisible && imeBottom > 0) {
+            safeBottom = minOf(safeBottom, screenH - imeBottom)
+        }
+        val visibleFrame = Rect()
+        managed.rootView.getWindowVisibleDisplayFrame(visibleFrame)
+        if (visibleFrame.bottom > statusBarH && visibleFrame.bottom < screenH) {
+            safeBottom = minOf(safeBottom, visibleFrame.bottom)
+        }
+        val minHeight = if (imeVisible) 180 else 320
+        return (safeBottom - statusBarH).coerceAtLeast(minHeight)
     }
 
     fun ensureInputFocusFlags(managed: ManagedWindow) {
@@ -1131,7 +1185,7 @@ class FloatingWindowManager(
             WindowManager.LayoutParams.FLAG_FULLSCREEN.inv() and
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()) or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        applyOverlaySystemBarFlags(lp)
+        applyOverlaySystemBarFlags(lp, managed.rootView)
         val fitChanged = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && lp.fitInsetsTypes != prevFitTypes
         if (lp.flags != prevFlags || lp.softInputMode != prevSoftInput || fitChanged) {
             runCatching { resolveOwnerWm(managed).updateViewLayout(managed.rootView, lp) }
@@ -1141,7 +1195,12 @@ class FloatingWindowManager(
     fun handleKeyboardVisibilityChanged(managed: ManagedWindow, imeVisible: Boolean) {
         if (imeVisible) {
             if (managed.isMaximized) {
-                // Maximized: never mutate WindowManager.LayoutParams (zero jitter/freeze); scroll focused element in WebView.
+                val statusBarH = getSystemBarInsets(managed.rootView).top
+                val targetHeight = computeAvailableVisibleFrameHeightPx(managed, imeVisible = true)
+                managed.layoutParams.y = statusBarH
+                managed.layoutParams.height = targetHeight
+                applyOverlaySystemBarFlags(managed.layoutParams, managed.rootView)
+                updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
                 findVisibleWebView(managed.contentHost)?.evaluateJavascript(
                     "(function(){try{var el=document.activeElement;if(el&&el!==document.body&&typeof el.scrollIntoView==='function'){el.scrollIntoView({behavior:'smooth',block:'center'});}}catch(e){}})();",
                     null
@@ -1156,12 +1215,17 @@ class FloatingWindowManager(
                 }
             }
         } else {
-            if (managed.isKeyboardShifted) {
+            if (managed.isMaximized) {
+                val statusBarH = getSystemBarInsets(managed.rootView).top
+                val targetHeight = computeAvailableVisibleFrameHeightPx(managed, imeVisible = false)
+                managed.layoutParams.y = statusBarH
+                managed.layoutParams.height = targetHeight
+                applyOverlaySystemBarFlags(managed.layoutParams, managed.rootView)
+                updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
+            } else if (managed.isKeyboardShifted) {
                 managed.isKeyboardShifted = false
-                if (!managed.isMaximized) {
-                    managed.layoutParams.y = managed.preKeyboardY
-                    updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
-                }
+                managed.layoutParams.y = managed.preKeyboardY
+                updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
             }
         }
     }
@@ -1254,7 +1318,7 @@ class FloatingWindowManager(
                 )
             }
         }
-        applyOverlaySystemBarFlags(lp)
+        applyOverlaySystemBarFlags(lp, managed.rootView)
         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
         onWindowOrderChanged?.invoke()
     }
@@ -1299,7 +1363,7 @@ class FloatingWindowManager(
                 )
             }
         }
-        applyOverlaySystemBarFlags(lp)
+        applyOverlaySystemBarFlags(lp, managed.rootView)
         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
         onWindowOrderChanged?.invoke()
     }

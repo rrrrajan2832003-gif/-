@@ -400,7 +400,19 @@ class SmartDotAccessibilityService : AccessibilityService() {
                     }, 120L)
                 }
             }
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                if (eventPkg != null && eventPkg != packageName) {
+                    pollExternalClipboardIfTimestampAdvanced()
+                }
+            }
         }
+    }
+
+    private fun pollExternalClipboardIfTimestampAdvanced() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (lastClipboardEventPollMs > 0L && now - lastClipboardEventPollMs < 250L) return
+        lastClipboardEventPollMs = now
+        syncGlobalClipboard(requireTimestampChange = true)
     }
 
     internal fun getAccessibilityWindowManager(): android.view.WindowManager? {

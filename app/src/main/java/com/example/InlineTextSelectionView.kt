@@ -552,7 +552,7 @@ class InlineTextSelectionView @JvmOverloads constructor(
         }
 
         val innerPadX = 2f * density
-        val edgeMarginPx = 12f * density
+        val edgeMarginPx = 8f * density
         val viewW = width.toFloat().takeIf { it > 0f }
             ?: resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(240f * density)
         val viewH = height.toFloat().takeIf { it > 0f }
@@ -562,7 +562,12 @@ class InlineTextSelectionView @JvmOverloads constructor(
         val wordRegex = Regex("[^\\s_]+")
         var nextTranslatedWordId = 0
 
-        for (item in translatedItems) {
+        val sortedItems = translatedItems.sortedWith { a, b ->
+            val cmpY = a.node.boundsInScreen.top.compareTo(b.node.boundsInScreen.top)
+            if (cmpY != 0) cmpY else a.node.boundsInScreen.left.compareTo(b.node.boundsInScreen.left)
+        }
+
+        for ((itemIdx, item) in sortedItems.withIndex()) {
             val bounds = item.node.boundsInScreen
             val local = RectF(
                 bounds.left.toFloat() - loc[0],
@@ -571,7 +576,7 @@ class InlineTextSelectionView @JvmOverloads constructor(
                 bounds.bottom.toFloat() - loc[1]
             )
             local.inset(-labelPadX, -labelPadY)
-            // Strictly constrain translated overlay boxes inside screenWidth - 24dp so text never clips on the right edge
+            // Keep exact original bounding box coordinates while strictly clamping inside screenWidth - 8dp
             val clampedLeft = local.left.coerceIn(edgeMarginPx, (maxBoxRight - 24f * density).coerceAtLeast(edgeMarginPx))
             val clampedRight = local.right.coerceIn(clampedLeft + 24f * density, maxBoxRight)
             local.left = clampedLeft
@@ -579,12 +584,24 @@ class InlineTextSelectionView @JvmOverloads constructor(
 
             val availW = (local.width() - innerPadX * 2f).toInt()
                 .coerceIn((24 * density).toInt(), (maxBoxWidth - innerPadX * 2f).toInt().coerceAtLeast((24 * density).toInt()))
-            val availH = (local.height() - 2f * density).coerceAtLeast(12f * density)
+            val origAvailH = (local.height() - 2f * density).coerceAtLeast(12f * density)
 
-            val layout = buildFittedStaticLayout(item.result.translatedText, labelPaint, availW, availH)
+            val layout = buildFittedStaticLayout(item.result.translatedText, labelPaint, availW, origAvailH)
             val neededBoxHeight = layout.height + labelPadY * 2f + 2f * density
+            var maxSafeBottom = (viewH - 4f * density).coerceAtLeast(local.top + 12f * density)
+            for (nextIdx in (itemIdx + 1) until sortedItems.size) {
+                val nb = sortedItems[nextIdx].node.boundsInScreen
+                val nextTop = nb.top.toFloat() - loc[1] - labelPadY
+                val nextLeft = nb.left.toFloat() - loc[0]
+                val nextRight = nb.right.toFloat() - loc[0]
+                val overlapsHoriz = nextLeft < local.right - 2f && nextRight > local.left + 2f
+                if (overlapsHoriz && nextTop > local.top + 12f) {
+                    maxSafeBottom = minOf(maxSafeBottom, nextTop - 1f * density)
+                    break
+                }
+            }
             if (neededBoxHeight > local.height()) {
-                local.bottom = (local.top + neededBoxHeight).coerceAtMost((viewH - 4f * density).coerceAtLeast(local.top + 12f * density))
+                local.bottom = (local.top + neededBoxHeight).coerceAtMost(maxSafeBottom)
             }
             val textOffsetY = ((local.height() - layout.height) / 2f).coerceAtLeast(labelPadY)
 
@@ -716,9 +733,9 @@ class InlineTextSelectionView @JvmOverloads constructor(
     ): StaticLayout {
         val minTextSizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
-            8.5f,
+            7.5f,
             resources.displayMetrics
-        ).coerceAtLeast(10f)
+        ).coerceAtLeast(9f)
         val maxCapPx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             20f,
@@ -727,16 +744,14 @@ class InlineTextSelectionView @JvmOverloads constructor(
         val maxTextSizePx = (maxHeightPx * 0.78f).coerceIn(minTextSizePx, maxCapPx)
 
         var currentSize = maxTextSizePx
-        var bestLayout: StaticLayout? = null
 
         while (currentSize >= minTextSizePx) {
             paint.textSize = currentSize
             val candidate = createStaticLayout(text, paint, maxWidthPx, maxLines = Int.MAX_VALUE)
-            bestLayout = candidate
             if (candidate.height <= maxHeightPx + 2f) {
                 return candidate
             }
-            currentSize -= 1.2f * density.coerceAtLeast(1f)
+            currentSize -= 0.75f * density.coerceAtLeast(1f)
         }
 
         paint.textSize = minTextSizePx

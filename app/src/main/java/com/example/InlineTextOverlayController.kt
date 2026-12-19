@@ -1421,25 +1421,18 @@ class InlineTextOverlayController(
         val minY = safeInsets.top + margin
         val maxY = (rootH - safeInsets.bottom - pillH - margin).coerceAtLeast(minY)
 
-        val targetX = (anchorRect.centerX() - pillW / 2f).toInt().coerceIn(minX, maxX)
+        val targetX = anchorRect.left.toInt().coerceIn(minX, maxX)
 
         val aboveY = (anchorRect.top - pillH - gap).toInt()
         val belowY = (anchorRect.bottom + gap).toInt()
-        val isLowerHalfSelection = anchorRect.centerY() > rootH / 2f
-        var targetY = if (isLowerHalfSelection) {
-            minY
-        } else if (preferBelow) {
-            when {
-                belowY <= maxY -> belowY
-                aboveY >= minY -> aboveY
-                else -> belowY.coerceIn(minY, maxY)
-            }
+        var targetY = if (belowY <= maxY) {
+            belowY.coerceAtLeast(minY)
+        } else if (aboveY >= minY) {
+            aboveY.coerceAtMost(maxY)
         } else {
-            when {
-                aboveY >= minY -> aboveY
-                belowY <= maxY -> belowY
-                else -> aboveY.coerceIn(minY, maxY)
-            }
+            val spaceAbove = anchorRect.top - minY
+            val spaceBelow = (rootH - safeInsets.bottom - margin) - anchorRect.bottom
+            (if (spaceBelow >= spaceAbove) belowY else aboveY).coerceIn(minY, maxY)
         }
 
         if (controlsPill.width > 0 && controlsPill.height > 0) {
@@ -1447,13 +1440,7 @@ class InlineTextOverlayController(
             val pillRect = Rect(targetX, targetY, targetX + pillW, targetY + pillH)
             if (Rect.intersects(ctrlRect, pillRect)) {
                 val belowControlsY = (controlsPill.bottom + gap).coerceIn(minY, maxY)
-                targetY = if (isLowerHalfSelection) {
-                    belowControlsY
-                } else if (belowY <= maxY) {
-                    belowY
-                } else {
-                    belowControlsY
-                }
+                targetY = if (belowY <= maxY) belowY else belowControlsY
             }
         }
 

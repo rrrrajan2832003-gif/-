@@ -308,7 +308,7 @@ class ScreenTranslateHelper(
             val cleanText = text.trim()
             if (cleanText.isEmpty()) return@withContext null
 
-            val isLargePayload = cleanText.length > 900 || cleanText.count { it == '\n' } >= 4
+            val isLargePayload = cleanText.length > 1500 || cleanText.count { it == '\n' } >= 12
             if (isLargePayload) {
                 executePostGtxTranslate(targetCode, cleanText)?.let { return@withContext it }
             }

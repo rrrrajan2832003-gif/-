@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Activity
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -9,6 +11,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.PersistableBundle
 import android.media.projection.MediaProjection
 import android.view.Gravity
 import android.view.MotionEvent
@@ -1225,13 +1228,13 @@ class SmartDotTwentyNineUpgradesTest {
     }
 
     @Test
-    fun `Request B Fix 1 - Full-screen translate clamps right edge and lower-half selection moves popups and toolbar to top`() {
+    fun `Request B Fix 1 - Full-screen translate clamps right edge to 8dp and lower-half selection keeps popups and toolbar anchored at selectionBounds`() {
         val density = appContext.resources.displayMetrics.density.coerceAtLeast(1f)
-        val margin12 = 12f * density
+        val margin8 = 8f * density
         val viewW = appContext.resources.displayMetrics.widthPixels
         val viewH = appContext.resources.displayMetrics.heightPixels
 
-        // 1) InlineTextSelectionView clamps wide translate node strictly inside 12dp left/right margins
+        // 1) InlineTextSelectionView clamps wide translate node strictly inside 8dp left/right margins and avoids overlap
         val translateView = InlineTextSelectionView(appContext)
         translateView.measure(
             View.MeasureSpec.makeMeasureSpec(viewW, View.MeasureSpec.EXACTLY),
@@ -1270,21 +1273,21 @@ class SmartDotTwentyNineUpgradesTest {
         val rectField = labelObj.javaClass.getDeclaredField("rect").apply { isAccessible = true }
         val labelRect = rectField.get(labelObj) as android.graphics.RectF
         assertTrue(
-            "Translated label right edge (${labelRect.right}) must stay <= ${viewW - margin12 + 1f}",
-            labelRect.right <= viewW - margin12 + 1f
+            "Translated label right edge (${labelRect.right}) must stay <= ${viewW - margin8 + 1f}",
+            labelRect.right <= viewW - margin8 + 1f
         )
         assertTrue(
-            "Translated label left edge (${labelRect.left}) must stay >= ${margin12 - 1f}",
-            labelRect.left >= margin12 - 1f
+            "Translated label left edge (${labelRect.left}) must stay >= ${margin8 - 1f}",
+            labelRect.left >= margin8 - 1f
         )
 
-        // 2) Lower-half selection auto-positions MiniTextTranslatePopupOverlay & ImageRegionTranslateOverlay at top (minY)
+        // 2) Lower-half selection keeps MiniTextTranslatePopupOverlay, ImageRegionTranslateOverlay, and Toolbar right at selectionBounds
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val scope = CoroutineScope(Dispatchers.Main + Job())
         val helper = ScreenTranslateHelper(
             identifyLanguageFn = { "en" },
-            onlineTranslateFn = { _, _ -> "शीर्ष पर दिखाया गया अनुवाद" to "en" },
+            onlineTranslateFn = { _, _ -> "चयन के पास दिखाया गया अनुवाद" to "en" },
             translateBlockFn = { _, _, text, _ -> "अनुवाद: $text" }
         )
         val ocr = ScreenOcrHelper(
@@ -1301,13 +1304,21 @@ class SmartDotTwentyNineUpgradesTest {
             val lowerBounds = Rect(48, (viewH * 0.75f).toInt(), 300, (viewH * 0.82f).toInt())
             mini.show("Bottom text", Color.CYAN, scope, selectionBounds = lowerBounds)
             val miniLp = mini.getOverlayRootView()!!.layoutParams as WindowManager.LayoutParams
-            assertTrue("Lower-half text popup must move near top half (y=${miniLp.y})", miniLp.y < viewH / 4)
+            assertTrue("Lower-half text popup must stay near selectionBounds (y=${miniLp.y})", miniLp.y > viewH / 2)
+            assertEquals(48, miniLp.x)
 
             region.show(bmp, accentColor = Color.CYAN, serviceScope = scope, selectionBounds = lowerBounds)
-            val regionLp = region.getOverlayRootView()!!.layoutParams as WindowManager.LayoutParams
-            assertTrue("Lower-half region popup must move near top half (y=${regionLp.y})", regionLp.y < viewH / 4)
+            val regionRoot = region.getOverlayRootView()!!
+            val regionLp = regionRoot.layoutParams as WindowManager.LayoutParams
+            val gap8 = (8f * density).toInt()
+            val expectedRegionH = regionRoot.measuredHeight.coerceAtLeast((96 * density).toInt())
+            assertEquals(
+                "Lower-half region popup must anchor directly above selectionBounds",
+                lowerBounds.top - gap8,
+                regionLp.y + expectedRegionH
+            )
+            assertEquals(48, regionLp.x)
 
-            // 3) InlineTextOverlayController toolbar moves near top for lower-half selection
             val posMethod = InlineTextOverlayController::class.java.getDeclaredMethod(
                 "positionFloatingBar",
                 View::class.java,
@@ -1320,17 +1331,19 @@ class SmartDotTwentyNineUpgradesTest {
             val fakeRoot = FrameLayout(appContext).apply { layout(0, 0, viewW, viewH) }
             val fakeControls = View(appContext).apply { layout(100, 24, 500, 110) }
             val fakeBar = FrameLayout(appContext)
+            val anchor = android.graphics.RectF(120f, viewH * 0.72f, 360f, viewH * 0.80f)
             posMethod.invoke(
                 inlineOverlay,
                 fakeRoot,
                 fakeControls,
                 fakeBar,
-                android.graphics.RectF(120f, viewH * 0.72f, 360f, viewH * 0.80f),
+                anchor,
                 true,
                 density
             )
             val barLp = fakeBar.layoutParams as FrameLayout.LayoutParams
-            assertTrue("Lower-half toolbar must move near top half (topMargin=${barLp.topMargin})", barLp.topMargin < viewH / 4)
+            assertTrue("Lower-half toolbar must stay near selectionBounds (topMargin=${barLp.topMargin})", barLp.topMargin > viewH / 2)
+            assertEquals(anchor.left.toInt(), barLp.leftMargin)
         } finally {
             mini.dismiss()
             region.dismiss()
@@ -1420,15 +1433,24 @@ class SmartDotTwentyNineUpgradesTest {
             aiWin.layoutParams.flags = aiWin.layoutParams.flags or
                 WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            @Suppress("DEPRECATION")
+            aiWin.rootView.systemUiVisibility = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE
             fwm.toggleMaximize(aiWin)
             assertTrue(aiWin.isMaximized)
             assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
             assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            @Suppress("DEPRECATION")
+            assertEquals(0, aiWin.rootView.systemUiVisibility and (View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE))
             assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, aiWin.layoutParams.softInputMode)
             assertEquals(
                 android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars(),
                 aiWin.layoutParams.fitInsetsTypes
             )
+            val screenH = appContext.resources.displayMetrics.heightPixels
+            val fullAvailH = fwm.computeAvailableVisibleFrameHeightPx(aiWin, imeVisible = false, imeBottomOverride = 0, navBottomOverride = 120)
+            val kbAvailH = fwm.computeAvailableVisibleFrameHeightPx(aiWin, imeVisible = true, imeBottomOverride = 650, navBottomOverride = 120)
+            assertTrue("Keyboard height clamp ($kbAvailH) must stop strictly above keyboard and nav bar (< $fullAvailH)", kbAvailH < fullAvailH)
+            assertTrue("Window bottom must stay above keyboard", aiWin.layoutParams.y + kbAvailH <= screenH - 650)
         } finally {
             fwm.closeAllWindows()
         }
@@ -1470,17 +1492,45 @@ class SmartDotTwentyNineUpgradesTest {
                 .apply { isAccessible = true }
             a11yClipField.set(a11yService, realClipboard)
             val winEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-            val selEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
             val clickEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED).apply {
                 text.add("Open")
             }
             a11yService.onAccessibilityEvent(winEvent)
-            a11yService.onAccessibilityEvent(selEvent)
             a11yService.onAccessibilityEvent(clickEvent)
             ShadowLooper.idleMainLooper()
             assertEquals(
-                "Window/selection/non-copy click events must not auto-read clipboard",
+                "Window and non-copy click events must not auto-read clipboard",
                 null,
+                lastCapturedField.get(ClipboardSyncHelper)
+            )
+
+            // External app text-selection change with updated clipboard timestamp captures text into Clipboard history
+            val extSelEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED).apply {
+                packageName = "com.whatsapp"
+            }
+            val whatsappClip = ClipData.newPlainText("whatsapp", "Copied from WhatsApp")
+            runCatching {
+                val ts = System.currentTimeMillis() + 5000L
+                val extras = whatsappClip.description.extras ?: PersistableBundle()
+                val setter = ClipDescription::class.java.methods.firstOrNull {
+                    it.name == "setTimestamp" && it.parameterTypes.size == 1
+                }
+                if (setter != null) {
+                    setter.invoke(whatsappClip.description, ts)
+                } else {
+                    val f = ClipDescription::class.java.getDeclaredField("mTimeStamp").apply { isAccessible = true }
+                    f.setLong(whatsappClip.description, ts)
+                }
+                whatsappClip.description.extras = extras
+            }
+            realClipboard.setPrimaryClip(whatsappClip)
+            ShadowLooper.idleMainLooper()
+            ClipboardSyncHelper.resetForTest()
+            a11yService.onAccessibilityEvent(extSelEvent)
+            ShadowLooper.idleMainLooper()
+            assertEquals(
+                "External app text selection copy must be captured into clipboard history",
+                "Copied from WhatsApp",
                 lastCapturedField.get(ClipboardSyncHelper)
             )
         } finally {
