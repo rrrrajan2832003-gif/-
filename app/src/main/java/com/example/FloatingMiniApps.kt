@@ -793,6 +793,7 @@ object FloatingMiniApps {
         webView.isLongClickable = true
         webView.isHapticFeedbackEnabled = true
         webView.setOnLongClickListener(null)
+        webView.setOnCreateContextMenuListener(null)
         webView.setOnTouchListener { v, ev ->
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 v.isFocusable = true
@@ -1218,6 +1219,7 @@ object FloatingMiniApps {
         webView.isLongClickable = true
         webView.isHapticFeedbackEnabled = true
         webView.setOnLongClickListener(null)
+        webView.setOnCreateContextMenuListener(null)
         webView.setOnTouchListener { v, ev ->
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 v.isFocusable = true
@@ -4273,11 +4275,17 @@ object FloatingMiniApps {
             } else {
                 configureWebViewCommon(context, this, desktopMode = desktopMode)
             }
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isLongClickable = true
+            isHapticFeedbackEnabled = true
+            setOnLongClickListener(null)
+            setOnCreateContextMenuListener(null)
             setOnTouchListener { v, ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                     v.isFocusable = true
                     v.isFocusableInTouchMode = true
-                    v.requestFocus()
+                    if (!v.hasFocus()) v.requestFocus()
                 }
                 false
             }
@@ -7702,6 +7710,20 @@ object FloatingMiniApps {
                     configureChatGptWebViewSettings(this, desktopMode = false)
                 } else {
                     configureWebViewCommon(context, this, desktopMode = false)
+                }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isLongClickable = true
+                isHapticFeedbackEnabled = true
+                setOnLongClickListener(null)
+                setOnCreateContextMenuListener(null)
+                setOnTouchListener { v, ev ->
+                    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                        v.isFocusable = true
+                        v.isFocusableInTouchMode = true
+                        if (!v.hasFocus()) v.requestFocus()
+                    }
+                    false
                 }
                 applyIncognitoWebSettings(context, this, isIncognitoMode)
                 addJavascriptInterface(ClipboardImageBridge(context), "SmartDotClipboardBridge")

@@ -10,6 +10,7 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -94,9 +95,13 @@ class InlineTextSelectionView @JvmOverloads constructor(
     private val tapHitPaddingPx = 14f * density
     private val singleTapMaxMovePx = maxOf(tapTouchSlop, 14f * density)
 
-    // Borderless selection fills + slim 3dp highlighter pen
+    // Translucent selection fills (alpha ~0.32f) + subtle border + slim 3dp highlighter pen
     private val selectedHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+    }
+    private val selectedHighlightBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
     }
     private val highlighterStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -143,6 +148,9 @@ class InlineTextSelectionView @JvmOverloads constructor(
     private var lastTouchY = 0f
     private var downHitNodeId: Int? = null
     private var doubleTapTriggeredThisGesture = false
+    private var isAwaitingInitialNodes = false
+    private var pendingTapOffset: PointF? = null
+    private var pendingTapTimeMs: Long = 0L
     var isFullScreenImageSelected: Boolean = false
         private set
 
@@ -153,7 +161,17 @@ class InlineTextSelectionView @JvmOverloads constructor(
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 return if (mode == DisplayMode.COPY) {
-                    selectFullScreenCutout()
+                    if (isAwaitingInitialNodes && mappedCopyNodes.isEmpty()) {
+                        bufferPendingTap(e.x, e.y)
+                        true
+                    } else {
+                        val activeBox = cutoutRect
+                        if (activeBox != null && !isFullScreenImageSelected && activeBox.contains(e.x, e.y)) {
+                            selectAllWordsInsideCutout(activeBox)
+                        } else {
+                            selectFullScreenCutout()
+                        }
+                    }
                 } else {
                     selectAllScreenWords()
                 }
@@ -165,7 +183,28 @@ class InlineTextSelectionView @JvmOverloads constructor(
         setWillNotDraw(false)
         setBackgroundColor(Color.TRANSPARENT)
         isClickable = true
-        isFocusable = true
+        isFocusable = false
+        isFocusableInTouchMode = false
+    }
+
+    private fun bufferPendingTap(x: Float, y: Float) {
+        pendingTapOffset = PointF(x, y)
+        pendingTapTimeMs = SystemClock.uptimeMillis()
+    }
+
+    private fun clearPendingTap() {
+        pendingTapOffset = null
+        pendingTapTimeMs = 0L
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun getPendingTapOffset(): PointF? = pendingTapOffset?.let { PointF(it.x, it.y) }
+
+    fun markCopyScanComplete() {
+        isAwaitingInitialNodes = false
+        if (mappedCopyNodes.isEmpty()) {
+            clearPendingTap()
+        }
     }
 
     fun configureCopyMode(
@@ -173,7 +212,8 @@ class InlineTextSelectionView @JvmOverloads constructor(
         accentColor: Int,
         onCopySelectionChanged: (selectedText: String, anchorRect: RectF?) -> Unit,
         onScrollDismissRequested: () -> Unit,
-        onCutoutChanged: ((cutoutRect: RectF?) -> Unit)? = null
+        onCutoutChanged: ((cutoutRect: RectF?) -> Unit)? = null,
+        awaitingInitialNodes: Boolean = nodes.isEmpty()
     ) {
         this.mode = DisplayMode.COPY
         this.rawNodes = nodes
@@ -186,6 +226,8 @@ class InlineTextSelectionView @JvmOverloads constructor(
         this.strokePoints.clear()
         this.isHighlighterDragging = false
         this.highlighterPath.reset()
+        this.isAwaitingInitialNodes = awaitingInitialNodes
+        clearPendingTap()
         this.onCopySelectionChanged = onCopySelectionChanged
         this.onScrollDismissRequested = onScrollDismissRequested
         this.onCutoutChanged = onCutoutChanged
@@ -199,7 +241,24 @@ class InlineTextSelectionView @JvmOverloads constructor(
         this.mode = DisplayMode.COPY
         this.rawNodes = nodes
         this.selectedWordIds.clear()
+        this.isAwaitingInitialNodes = false
         recomputeAllRects()
+
+        val bufferedTap = pendingTapOffset
+        val bufferedAt = pendingTapTimeMs
+        clearPendingTap()
+        if (bufferedTap != null &&
+            mappedCopyNodes.isNotEmpty() &&
+            (SystemClock.uptimeMillis() - bufferedAt) <= PENDING_TAP_TTL_MS
+        ) {
+            val hitId = findTappedNodeId(bufferedTap.x, bufferedTap.y)
+            if (hitId != null) {
+                selectedWordIds.add(hitId)
+                invalidate()
+                emitCurrentSelectionToController()
+                return
+            }
+        }
         invalidate()
     }
 
@@ -215,6 +274,8 @@ class InlineTextSelectionView @JvmOverloads constructor(
         this.selectedWordIds.clear()
         this.isHighlighterDragging = false
         this.highlighterPath.reset()
+        this.isAwaitingInitialNodes = false
+        clearPendingTap()
         this.onCopySelectionChanged = onCopySelectionChanged
         this.onScrollDismissRequested = onScrollDismissRequested
 
@@ -225,7 +286,13 @@ class InlineTextSelectionView @JvmOverloads constructor(
 
     private fun applyAccentPaints(color: Int) {
         selectedHighlightPaint.color = Color.argb(
-            84,
+            82, // ~0.32f translucent highlight
+            Color.red(color),
+            Color.green(color),
+            Color.blue(color)
+        )
+        selectedHighlightBorderPaint.color = Color.argb(
+            148,
             Color.red(color),
             Color.green(color),
             Color.blue(color)
@@ -302,6 +369,7 @@ class InlineTextSelectionView @JvmOverloads constructor(
     fun getMappedTranslatedWordNodesSnapshot(): List<MappedCopyNode> = mappedTranslatedWordNodes.toList()
 
     fun clearSelection() {
+        clearPendingTap()
         val hadState = selectedWordIds.isNotEmpty() || isHighlighterDragging || cutoutRect != null
         if (!hadState) return
         selectedWordIds.clear()
@@ -401,6 +469,36 @@ class InlineTextSelectionView @JvmOverloads constructor(
         return ordered
     }
 
+    fun selectAllWordsInsideCutout(box: RectF = cutoutRect ?: RectF()): Boolean {
+        if (mode != DisplayMode.COPY || box.isEmpty) return false
+        val matching = mappedCopyNodes.filter { RectF.intersects(box, it.rect) }
+        if (matching.isEmpty()) return false
+
+        val avgHeight = matching
+            .map { it.rect.height().coerceAtLeast(8f) }
+            .average()
+            .toFloat()
+            .coerceAtLeast(12f)
+        val rowTolerance = (avgHeight * 0.55f).coerceAtLeast(8f)
+        val sorted = sortNodesInReadingOrder(matching, rowTolerance)
+
+        selectedWordIds.clear()
+        for (mapped in sorted) {
+            selectedWordIds.add(mapped.node.id)
+        }
+        cutoutRect = null
+        isFullScreenImageSelected = false
+        cutoutDragMode = CutoutDragMode.NONE
+        isHighlighterDragging = false
+        highlighterPath.reset()
+        strokePoints.clear()
+        doubleTapTriggeredThisGesture = true
+        invalidate()
+        onCutoutChanged?.invoke(null)
+        emitCurrentSelectionToController()
+        return true
+    }
+
     fun getWordsInsideCutout(): List<SmartDotAccessibilityService.ScreenTextNode> {
         val box = cutoutRect ?: return emptyList()
         return mappedCopyNodes
@@ -454,6 +552,13 @@ class InlineTextSelectionView @JvmOverloads constructor(
         }
 
         val innerPadX = 2f * density
+        val edgeMarginPx = 12f * density
+        val viewW = width.toFloat().takeIf { it > 0f }
+            ?: resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(240f * density)
+        val viewH = height.toFloat().takeIf { it > 0f }
+            ?: resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(320f * density)
+        val maxBoxRight = (viewW - edgeMarginPx).coerceAtLeast(edgeMarginPx + 24f * density)
+        val maxBoxWidth = (viewW - edgeMarginPx * 2f).coerceAtLeast(24f * density)
         val wordRegex = Regex("[^\\s_]+")
         var nextTranslatedWordId = 0
 
@@ -466,12 +571,22 @@ class InlineTextSelectionView @JvmOverloads constructor(
                 bounds.bottom.toFloat() - loc[1]
             )
             local.inset(-labelPadX, -labelPadY)
+            // Strictly constrain translated overlay boxes inside screenWidth - 24dp so text never clips on the right edge
+            val clampedLeft = local.left.coerceIn(edgeMarginPx, (maxBoxRight - 24f * density).coerceAtLeast(edgeMarginPx))
+            val clampedRight = local.right.coerceIn(clampedLeft + 24f * density, maxBoxRight)
+            local.left = clampedLeft
+            local.right = clampedRight
 
-            val availW = (local.width() - 4f * density).toInt().coerceAtLeast((24 * density).toInt())
+            val availW = (local.width() - innerPadX * 2f).toInt()
+                .coerceIn((24 * density).toInt(), (maxBoxWidth - innerPadX * 2f).toInt().coerceAtLeast((24 * density).toInt()))
             val availH = (local.height() - 2f * density).coerceAtLeast(12f * density)
 
             val layout = buildFittedStaticLayout(item.result.translatedText, labelPaint, availW, availH)
-            val textOffsetY = ((local.height() - layout.height) / 2f).coerceAtLeast(1f * density)
+            val neededBoxHeight = layout.height + labelPadY * 2f + 2f * density
+            if (neededBoxHeight > local.height()) {
+                local.bottom = (local.top + neededBoxHeight).coerceAtMost((viewH - 4f * density).coerceAtLeast(local.top + 12f * density))
+            }
+            val textOffsetY = ((local.height() - layout.height) / 2f).coerceAtLeast(labelPadY)
 
             val rendered = RenderedTranslatedLabel(
                 item = item,
@@ -625,10 +740,7 @@ class InlineTextSelectionView @JvmOverloads constructor(
         }
 
         paint.textSize = minTextSizePx
-        val approxMaxLines = (maxHeightPx / (minTextSizePx * 1.15f)).toInt().coerceAtLeast(1)
-        return bestLayout?.let {
-            createStaticLayout(text, paint, maxWidthPx, maxLines = approxMaxLines)
-        } ?: createStaticLayout(text, paint, maxWidthPx, maxLines = approxMaxLines)
+        return createStaticLayout(text, paint, maxWidthPx, maxLines = Int.MAX_VALUE)
     }
 
     private fun createStaticLayout(
@@ -637,12 +749,14 @@ class InlineTextSelectionView @JvmOverloads constructor(
         maxWidthPx: Int,
         maxLines: Int
     ): StaticLayout {
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, maxWidthPx)
+        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, maxWidthPx)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setIncludePad(false)
             .setMaxLines(maxLines)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
+        if (maxLines != Int.MAX_VALUE) {
+            builder.setEllipsize(TextUtils.TruncateAt.END)
+        }
+        return builder.build()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -675,9 +789,10 @@ class InlineTextSelectionView @JvmOverloads constructor(
                 return
             }
 
-            // Straight axis-aligned rectangular highlights (0dp horizontal spillover, 1dp vertical clearance)
+            // Translucent rounded highlights with subtle border over selected words
             for (drawRect in computeContinuousHighlightRects(mappedCopyNodes, selectedWordIds)) {
-                canvas.drawRect(drawRect, selectedHighlightPaint)
+                canvas.drawRoundRect(drawRect, highlightCornerRadius, highlightCornerRadius, selectedHighlightPaint)
+                canvas.drawRoundRect(drawRect, highlightCornerRadius, highlightCornerRadius, selectedHighlightBorderPaint)
             }
             if (isHighlighterDragging && !highlighterPath.isEmpty) {
                 canvas.drawPath(highlighterPath, highlighterStrokePaint)
@@ -850,7 +965,10 @@ class InlineTextSelectionView @JvmOverloads constructor(
                     // Moved slightly past single-tap threshold without crossing highlighter drag
                     val hitId = findTappedNodeId(event.x, event.y) ?: downHitNodeId
                     if (hitId != null) {
+                        clearPendingTap()
                         toggleTappedNodeSelection(hitId)
+                    } else if (mode == DisplayMode.COPY && mappedCopyNodes.isEmpty() && isAwaitingInitialNodes) {
+                        bufferPendingTap(event.x, event.y)
                     }
                     return true
                 }
@@ -858,7 +976,10 @@ class InlineTextSelectionView @JvmOverloads constructor(
                 performClick()
                 val hitId = findTappedNodeId(event.x, event.y) ?: downHitNodeId
                 if (hitId != null) {
+                    clearPendingTap()
                     toggleTappedNodeSelection(hitId)
+                } else if (mode == DisplayMode.COPY && mappedCopyNodes.isEmpty() && isAwaitingInitialNodes) {
+                    bufferPendingTap(event.x, event.y)
                 } else if (selectedWordIds.isNotEmpty()) {
                     clearSelection()
                 }
@@ -1057,5 +1178,9 @@ class InlineTextSelectionView @JvmOverloads constructor(
             }
         }
         return bestNearId
+    }
+
+    companion object {
+        internal const val PENDING_TAP_TTL_MS = 2500L
     }
 }

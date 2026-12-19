@@ -1161,6 +1161,429 @@ class SmartDotTwentyNineUpgradesTest {
         }
     }
 
+    @Test
+    fun `Double-Tap Inside Selection Box - Selects intersecting OCR words in reading order and clears cutout`() {
+        val view = InlineTextSelectionView(appContext).apply {
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        }
+        val viewW = 800
+        val viewH = 1400
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(viewW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(viewH, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, viewW, viewH)
+
+        val nodes = listOf(
+            SmartDotAccessibilityService.ScreenTextNode(1, "world", Rect(220, 200, 340, 240)),
+            SmartDotAccessibilityService.ScreenTextNode(2, "Hello", Rect(100, 200, 200, 240)),
+            SmartDotAccessibilityService.ScreenTextNode(3, "again", Rect(100, 260, 220, 300)),
+            SmartDotAccessibilityService.ScreenTextNode(4, "outside", Rect(600, 900, 740, 940))
+        )
+        var capturedSelectionText = ""
+        var cutoutCleared = false
+        view.configureCopyMode(
+            nodes = nodes,
+            accentColor = Color.CYAN,
+            onCopySelectionChanged = { text, _ -> capturedSelectionText = text },
+            onScrollDismissRequested = {},
+            onCutoutChanged = { rect -> if (rect == null) cutoutCleared = true }
+        )
+
+        val cutoutField = InlineTextSelectionView::class.java
+            .getDeclaredField("cutoutRect")
+            .apply { isAccessible = true }
+        val activeBox = android.graphics.RectF(80f, 180f, 380f, 320f)
+        cutoutField.set(view, activeBox)
+
+        // Double-tap inside cutout via GestureDetector
+        val down1 = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 200f, 250f, 0)
+        val up1 = MotionEvent.obtain(100L, 120L, MotionEvent.ACTION_UP, 200f, 250f, 0)
+        val down2 = MotionEvent.obtain(160L, 160L, MotionEvent.ACTION_DOWN, 200f, 250f, 0)
+        val up2 = MotionEvent.obtain(160L, 180L, MotionEvent.ACTION_UP, 200f, 250f, 0)
+        view.onTouchEvent(down1)
+        view.onTouchEvent(up1)
+        view.onTouchEvent(down2)
+        view.onTouchEvent(up2)
+        ShadowLooper.idleMainLooper(350, TimeUnit.MILLISECONDS)
+
+        assertTrue("Cutout must clear after double-tap converts to text selection", cutoutCleared)
+        assertEquals(null, cutoutField.get(view))
+        assertTrue(
+            "Expected intersecting words in reading order, got '$capturedSelectionText'",
+            capturedSelectionText.contains("Hello") &&
+                capturedSelectionText.contains("world") &&
+                capturedSelectionText.contains("again") &&
+                !capturedSelectionText.contains("outside")
+        )
+        assertTrue(
+            "Reading order should place Hello before world and again",
+            capturedSelectionText.indexOf("Hello") < capturedSelectionText.indexOf("world") &&
+                capturedSelectionText.indexOf("world") < capturedSelectionText.indexOf("again")
+        )
+        down1.recycle(); up1.recycle(); down2.recycle(); up2.recycle()
+    }
+
+    @Test
+    fun `Request B Fix 1 - Full-screen translate clamps right edge and lower-half selection moves popups and toolbar to top`() {
+        val density = appContext.resources.displayMetrics.density.coerceAtLeast(1f)
+        val margin12 = 12f * density
+        val viewW = appContext.resources.displayMetrics.widthPixels
+        val viewH = appContext.resources.displayMetrics.heightPixels
+
+        // 1) InlineTextSelectionView clamps wide translate node strictly inside 12dp left/right margins
+        val translateView = InlineTextSelectionView(appContext)
+        translateView.measure(
+            View.MeasureSpec.makeMeasureSpec(viewW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(viewH, View.MeasureSpec.EXACTLY)
+        )
+        translateView.layout(0, 0, viewW, viewH)
+        val wideNode = SmartDotAccessibilityService.ScreenTextNode(
+            id = 10,
+            text = "This is a very long translated sentence that must wrap cleanly inside the visible screen width without clipping on the right edge",
+            boundsInScreen = Rect(viewW - 40, 200, viewW + 300, 250)
+        )
+        translateView.configureTranslateMode(
+            accentColor = Color.CYAN,
+            onCopySelectionChanged = { _, _ -> },
+            onScrollDismissRequested = {}
+        )
+        translateView.setBulkTranslations(
+            listOf(
+                ScreenTranslateHelper.TranslatedNode(
+                    node = wideNode,
+                    result = ScreenTranslateHelper.TranslationResult(
+                        originalText = wideNode.text,
+                        translatedText = wideNode.text,
+                        sourceLanguageTag = "en",
+                        targetLanguageTag = "hi"
+                    )
+                )
+            )
+        )
+        val mappedField = InlineTextSelectionView::class.java
+            .getDeclaredField("renderedTranslatedLabels")
+            .apply { isAccessible = true }
+        val mappedList = mappedField.get(translateView) as List<*>
+        assertEquals(1, mappedList.size)
+        val labelObj = mappedList[0]!!
+        val rectField = labelObj.javaClass.getDeclaredField("rect").apply { isAccessible = true }
+        val labelRect = rectField.get(labelObj) as android.graphics.RectF
+        assertTrue(
+            "Translated label right edge (${labelRect.right}) must stay <= ${viewW - margin12 + 1f}",
+            labelRect.right <= viewW - margin12 + 1f
+        )
+        assertTrue(
+            "Translated label left edge (${labelRect.left}) must stay >= ${margin12 - 1f}",
+            labelRect.left >= margin12 - 1f
+        )
+
+        // 2) Lower-half selection auto-positions MiniTextTranslatePopupOverlay & ImageRegionTranslateOverlay at top (minY)
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val scope = CoroutineScope(Dispatchers.Main + Job())
+        val helper = ScreenTranslateHelper(
+            identifyLanguageFn = { "en" },
+            onlineTranslateFn = { _, _ -> "शीर्ष पर दिखाया गया अनुवाद" to "en" },
+            translateBlockFn = { _, _, text, _ -> "अनुवाद: $text" }
+        )
+        val ocr = ScreenOcrHelper(
+            customOcrRunner = {
+                listOf(ScreenOcrHelper.OcrRawItem("Bottom region", Rect(10, 10, 150, 40), isLine = true)) to emptyList()
+            }
+        )
+        val bmp = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val mini = MiniTextTranslatePopupOverlay(appContext, wm, clipboard) { helper }
+        val region = ImageRegionTranslateOverlay(appContext, wm, clipboard, { ocr }, { helper })
+        val inlineOverlay = InlineTextOverlayController(appContext, wm)
+        try {
+            ScreenTranslateHelper.testInternetAvailableOverride = true
+            val lowerBounds = Rect(48, (viewH * 0.75f).toInt(), 300, (viewH * 0.82f).toInt())
+            mini.show("Bottom text", Color.CYAN, scope, selectionBounds = lowerBounds)
+            val miniLp = mini.getOverlayRootView()!!.layoutParams as WindowManager.LayoutParams
+            assertTrue("Lower-half text popup must move near top half (y=${miniLp.y})", miniLp.y < viewH / 4)
+
+            region.show(bmp, accentColor = Color.CYAN, serviceScope = scope, selectionBounds = lowerBounds)
+            val regionLp = region.getOverlayRootView()!!.layoutParams as WindowManager.LayoutParams
+            assertTrue("Lower-half region popup must move near top half (y=${regionLp.y})", regionLp.y < viewH / 4)
+
+            // 3) InlineTextOverlayController toolbar moves near top for lower-half selection
+            val posMethod = InlineTextOverlayController::class.java.getDeclaredMethod(
+                "positionFloatingBar",
+                View::class.java,
+                View::class.java,
+                View::class.java,
+                android.graphics.RectF::class.java,
+                Boolean::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+            val fakeRoot = FrameLayout(appContext).apply { layout(0, 0, viewW, viewH) }
+            val fakeControls = View(appContext).apply { layout(100, 24, 500, 110) }
+            val fakeBar = FrameLayout(appContext)
+            posMethod.invoke(
+                inlineOverlay,
+                fakeRoot,
+                fakeControls,
+                fakeBar,
+                android.graphics.RectF(120f, viewH * 0.72f, 360f, viewH * 0.80f),
+                true,
+                density
+            )
+            val barLp = fakeBar.layoutParams as FrameLayout.LayoutParams
+            assertTrue("Lower-half toolbar must move near top half (topMargin=${barLp.topMargin})", barLp.topMargin < viewH / 4)
+        } finally {
+            mini.dismiss()
+            region.dismiss()
+            inlineOverlay.dismiss()
+            bmp.recycle()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Request B Fix 2 - Edge Sidebar strictly clamps to left or right edge and clears FLAG_LAYOUT_NO_LIMITS`() {
+        val prefs = appContext.getSharedPreferences("smart_dot_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("sidebar_edge", "CenterCorruptedValue")
+            .putInt("sidebar_y_position", 999)
+            .commit()
+
+        val controller = Robolectric.buildService(FloatingService::class.java).create()
+        val service = controller.get()
+        try {
+            val setupSidebarMethod = FloatingService::class.java
+                .getDeclaredMethod("setupSidebarWidget", Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+            val ensureMethod = FloatingService::class.java
+                .getDeclaredMethod("ensureEdgeSidebarVisibleForSystemUi")
+                .apply { isAccessible = true }
+            val sidebarParamsField = FloatingService::class.java
+                .getDeclaredField("sidebarParams")
+                .apply { isAccessible = true }
+            setupSidebarMethod.invoke(service, Configuration.ORIENTATION_PORTRAIT)
+            val (screenW, screenH) = service.getCurrentScreenBoundsPx(Configuration.ORIENTATION_PORTRAIT)
+            val sp = sidebarParamsField.get(service) as WindowManager.LayoutParams
+            assertEquals(Gravity.TOP or Gravity.START, sp.gravity)
+            assertEquals((screenW - sp.width).coerceAtLeast(0), sp.x)
+            assertEquals(0, sp.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            assertTrue(sp.y in 0..screenH)
+
+            // Corrupt x to middle of screen & re-run SystemUI refresh -> must snap strictly back to edge
+            sp.x = screenW / 2
+            sp.flags = sp.flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            ensureMethod.invoke(service)
+            assertEquals((screenW - sp.width).coerceAtLeast(0), sp.x)
+            assertEquals(0, sp.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+
+            // Switching to Left snaps strictly to x = 0
+            prefs.edit().putString("sidebar_edge", "Left").commit()
+            setupSidebarMethod.invoke(service, Configuration.ORIENTATION_PORTRAIT)
+            val leftSp = sidebarParamsField.get(service) as WindowManager.LayoutParams
+            assertEquals(Gravity.TOP or Gravity.START, leftSp.gravity)
+            assertEquals(0, leftSp.x)
+            assertEquals(0, leftSp.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `Request B Fix 3 - Floating Browser and AI Mode WebViews enable long-press paste and keep nav bar visible when maximized`() {
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val fwm = FloatingWindowManager(appContext, wm)
+        try {
+            val browserWin = FloatingMiniApps.openFloatingBrowser(
+                context = appContext,
+                manager = fwm,
+                accentColor = Color.CYAN,
+                initialUrl = "https://example.com"
+            )!!
+            val browserWv = findFirstWebView(browserWin.rootView)!!
+            assertTrue(browserWv.isFocusable)
+            assertTrue(browserWv.isFocusableInTouchMode)
+            assertTrue(browserWv.isLongClickable)
+            assertTrue(browserWv.isHapticFeedbackEnabled)
+
+            val aiWin = FloatingMiniApps.openFloatingAiWebWindow(
+                context = appContext,
+                manager = fwm,
+                accentColor = Color.CYAN,
+                aiModeId = "google_ai"
+            )!!
+            val aiWv = findFirstWebView(aiWin.rootView)!!
+            assertTrue(aiWv.isFocusable)
+            assertTrue(aiWv.isFocusableInTouchMode)
+            assertTrue(aiWv.isLongClickable)
+            assertTrue(aiWv.isHapticFeedbackEnabled)
+
+            // Maximize and verify system bars remain visible (no FLAG_FULLSCREEN, no FLAG_LAYOUT_NO_LIMITS, ADJUST_RESIZE, fitInsetsTypes)
+            aiWin.layoutParams.flags = aiWin.layoutParams.flags or
+                WindowManager.LayoutParams.FLAG_FULLSCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            fwm.toggleMaximize(aiWin)
+            assertTrue(aiWin.isMaximized)
+            assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, aiWin.layoutParams.softInputMode)
+            assertEquals(
+                android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars(),
+                aiWin.layoutParams.fitInsetsTypes
+            )
+        } finally {
+            fwm.closeAllWindows()
+        }
+    }
+
+    @Test
+    fun `Request B Fix 4 - Opening shortcuts popup and accessibility window or click events do not auto-read clipboard`() {
+        ClipboardSyncHelper.resetForTest()
+        val realClipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val a11yController = Robolectric.buildService(SmartDotAccessibilityService::class.java).create()
+        val a11yService = a11yController.get()
+        val fsController = Robolectric.buildService(FloatingService::class.java).create()
+        val fs = fsController.get()
+        try {
+            // Put fresh clipboard data after resetting sync state
+            realClipboard.setPrimaryClip(android.content.ClipData.newPlainText("secret", "fresh-secret-text"))
+            ShadowLooper.idleMainLooper()
+            ClipboardSyncHelper.resetForTest()
+
+            val lastCapturedField = ClipboardSyncHelper::class.java
+                .getDeclaredField("lastCapturedText")
+                .apply { isAccessible = true }
+
+            val fsClipField = FloatingService::class.java.getDeclaredField("clipboardManager").apply { isAccessible = true }
+            fsClipField.set(fs, realClipboard)
+            val showMethod = FloatingService::class.java
+                .getDeclaredMethod("showAssistantSidebarCustom", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+            showMethod.invoke(fs, false)
+            ShadowLooper.idleMainLooper()
+            assertEquals(
+                "Opening Floating Shortcuts popup must not auto-read clipboard",
+                null,
+                lastCapturedField.get(ClipboardSyncHelper)
+            )
+
+            val a11yClipField = SmartDotAccessibilityService::class.java
+                .getDeclaredField("clipboardManager")
+                .apply { isAccessible = true }
+            a11yClipField.set(a11yService, realClipboard)
+            val winEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            val selEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+            val clickEvent = android.view.accessibility.AccessibilityEvent.obtain(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED).apply {
+                text.add("Open")
+            }
+            a11yService.onAccessibilityEvent(winEvent)
+            a11yService.onAccessibilityEvent(selEvent)
+            a11yService.onAccessibilityEvent(clickEvent)
+            ShadowLooper.idleMainLooper()
+            assertEquals(
+                "Window/selection/non-copy click events must not auto-read clipboard",
+                null,
+                lastCapturedField.get(ClipboardSyncHelper)
+            )
+        } finally {
+            ClipboardSyncHelper.resetForTest()
+            fsController.destroy()
+            a11yController.destroy()
+        }
+    }
+
+    @Test
+    fun `First-Tap Fix - Overlay is immediately touch-active and buffers early taps while OCR finishes`() {
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val overlayCtrl = InlineTextOverlayController(appContext, wm)
+        try {
+            // 1) Launch overlay with empty nodes (instant launch before OCR finishes)
+            overlayCtrl.showCopyOverlay(
+                nodes = emptyList(),
+                accentColor = Color.CYAN,
+                onCopyClicked = {},
+                onRescanRequested = {},
+                onDismiss = {},
+                hideControlsUntilNodesReady = true
+            )
+            val root = InlineTextOverlayController::class.java
+                .getDeclaredField("overlayView")
+                .apply { isAccessible = true }
+                .get(overlayCtrl) as View
+            val lp = root.layoutParams as WindowManager.LayoutParams
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0)
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_SPLIT_TOUCH) != 0)
+            assertEquals(0, lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            assertEquals(0, lp.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+            assertEquals(0, lp.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+
+            val selView = root.findViewById<InlineTextSelectionView>(R.id.inline_ocr_selection_view)
+            assertFalse("Selection canvas must not steal touch-mode focus on first tap", selView.isFocusableInTouchMode)
+            val wordActionBar = root.findViewById<View>(R.id.inline_word_action_bar)
+            assertEquals(View.GONE, wordActionBar.visibility)
+
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.EXACTLY)
+            )
+            root.layout(0, 0, 800, 1400)
+
+            // 2) Tap a word coordinate BEFORE OCR populates nodes -> buffered in pendingTapOffset
+            val down = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 180f, 320f, 0)
+            val up = MotionEvent.obtain(100L, 120L, MotionEvent.ACTION_UP, 180f, 320f, 0)
+            selView.onTouchEvent(down)
+            selView.onTouchEvent(up)
+            down.recycle(); up.recycle()
+
+            val buffered = selView.getPendingTapOffset()
+            assertNotNull("Early tap before OCR finishes must be buffered", buffered)
+            assertEquals(180f, buffered!!.x, 0.5f)
+            assertEquals(320f, buffered.y, 0.5f)
+
+            // 3) Impatient double-tap while OCR is still empty must NOT hijack into full-screen cutout
+            val d1 = MotionEvent.obtain(200L, 200L, MotionEvent.ACTION_DOWN, 185f, 322f, 0)
+            val u1 = MotionEvent.obtain(200L, 215L, MotionEvent.ACTION_UP, 185f, 322f, 0)
+            val d2 = MotionEvent.obtain(250L, 250L, MotionEvent.ACTION_DOWN, 185f, 322f, 0)
+            val u2 = MotionEvent.obtain(250L, 265L, MotionEvent.ACTION_UP, 185f, 322f, 0)
+            selView.onTouchEvent(d1); selView.onTouchEvent(u1)
+            selView.onTouchEvent(d2); selView.onTouchEvent(u2)
+            d1.recycle(); u1.recycle(); d2.recycle(); u2.recycle()
+            ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS)
+            assertFalse("Early double-tap before OCR completes must not trigger full-screen cutout", selView.isFullScreenImageSelected)
+            assertEquals(null, selView.getActiveCutoutRect())
+
+            // 4) OCR finishes -> updateCopyNodes automatically selects buffered word & shows toolbar instantly
+            val nodes = listOf(
+                SmartDotAccessibilityService.ScreenTextNode(1, "SmartDot", Rect(140, 300, 260, 345)),
+                SmartDotAccessibilityService.ScreenTextNode(2, "Other", Rect(400, 500, 520, 545))
+            )
+            overlayCtrl.updateCopyNodes(nodes)
+            assertEquals(null, selView.getPendingTapOffset())
+            assertEquals("SmartDot", selView.getCombinedSelectedText())
+            assertEquals(View.VISIBLE, wordActionBar.visibility)
+
+            // 5) Stale buffered tap older than PENDING_TAP_TTL_MS must NOT select on late update
+            selView.configureCopyMode(
+                nodes = emptyList(),
+                accentColor = Color.CYAN,
+                onCopySelectionChanged = { _, _ -> },
+                onScrollDismissRequested = {},
+                awaitingInitialNodes = true
+            )
+            val oldDown = MotionEvent.obtain(500L, 500L, MotionEvent.ACTION_DOWN, 180f, 320f, 0)
+            val oldUp = MotionEvent.obtain(500L, 520L, MotionEvent.ACTION_UP, 180f, 320f, 0)
+            selView.onTouchEvent(oldDown); selView.onTouchEvent(oldUp)
+            oldDown.recycle(); oldUp.recycle()
+            val timeField = InlineTextSelectionView::class.java
+                .getDeclaredField("pendingTapTimeMs")
+                .apply { isAccessible = true }
+            timeField.setLong(selView, android.os.SystemClock.uptimeMillis() - InlineTextSelectionView.PENDING_TAP_TTL_MS - 100L)
+            selView.updateCopyNodes(nodes)
+            assertEquals("", selView.getCombinedSelectedText())
+            assertEquals(null, selView.getPendingTapOffset())
+        } finally {
+            overlayCtrl.dismiss()
+        }
+    }
+
     private fun findFirstWebView(view: View): WebView? {
         if (view is WebView) return view
         if (view is ViewGroup) {

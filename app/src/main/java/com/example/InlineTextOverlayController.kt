@@ -177,6 +177,7 @@ class InlineTextOverlayController(
         selView.configureCopyMode(
             nodes = nodes,
             accentColor = accentColor,
+            awaitingInitialNodes = hideControlsUntilNodesReady || nodes.isEmpty(),
             onCopySelectionChanged = { combinedText, anchorRect ->
                 wordTranslateBubbleView?.visibility = View.GONE
                 val clean = combinedText.trim()
@@ -861,8 +862,12 @@ class InlineTextOverlayController(
                 }
             }
         }
+        root.isEnabled = true
+        root.isFocusable = true
         root.isFocusableInTouchMode = true
-        root.requestFocus()
+        selView.isEnabled = true
+        selView.isFocusable = false
+        selView.isFocusableInTouchMode = false
         root.setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                 when {
@@ -886,12 +891,16 @@ class InlineTextOverlayController(
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SPLIT_TOUCH or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             dimAmount = 0f
-            flags = flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+            flags = flags and
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv() and
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             setTitle("SmartDotInlineOcr")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -932,6 +941,7 @@ class InlineTextOverlayController(
                 view = root,
                 params = overlayParams
             )
+            root.requestFocus()
             ViewCompat.requestApplyInsets(root)
             registerRotationAndScreenOffWatchers()
             BaseOverlayRefs(root, selView, controlsPill, wordActionBar, copyBtn)
@@ -1415,7 +1425,10 @@ class InlineTextOverlayController(
 
         val aboveY = (anchorRect.top - pillH - gap).toInt()
         val belowY = (anchorRect.bottom + gap).toInt()
-        var targetY = if (preferBelow) {
+        val isLowerHalfSelection = anchorRect.centerY() > rootH / 2f
+        var targetY = if (isLowerHalfSelection) {
+            minY
+        } else if (preferBelow) {
             when {
                 belowY <= maxY -> belowY
                 aboveY >= minY -> aboveY
@@ -1432,8 +1445,15 @@ class InlineTextOverlayController(
         if (controlsPill.width > 0 && controlsPill.height > 0) {
             val ctrlRect = Rect(controlsPill.left, controlsPill.top, controlsPill.right, controlsPill.bottom)
             val pillRect = Rect(targetX, targetY, targetX + pillW, targetY + pillH)
-            if (Rect.intersects(ctrlRect, pillRect) && belowY <= maxY) {
-                targetY = belowY
+            if (Rect.intersects(ctrlRect, pillRect)) {
+                val belowControlsY = (controlsPill.bottom + gap).coerceIn(minY, maxY)
+                targetY = if (isLowerHalfSelection) {
+                    belowControlsY
+                } else if (belowY <= maxY) {
+                    belowY
+                } else {
+                    belowControlsY
+                }
             }
         }
 

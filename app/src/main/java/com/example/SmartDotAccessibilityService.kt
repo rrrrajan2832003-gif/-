@@ -373,7 +373,6 @@ class SmartDotAccessibilityService : AccessibilityService() {
                     val pkg = eventPkg ?: getActiveForegroundPackageName(packageName)
                     updateBankingShieldForPackage(pkg)
                 }
-                pollExternalClipboardIfTimestampAdvanced()
             }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
                 val joinedText = event.text?.joinToString(" ")?.lowercase().orEmpty()
@@ -399,21 +398,9 @@ class SmartDotAccessibilityService : AccessibilityService() {
                             syncGlobalClipboard(requireTimestampChange = false, bypassTimestampDedupe = true)
                         }
                     }, 120L)
-                } else {
-                    pollExternalClipboardIfTimestampAdvanced()
                 }
             }
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
-                pollExternalClipboardIfTimestampAdvanced()
-            }
         }
-    }
-
-    private fun pollExternalClipboardIfTimestampAdvanced() {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastClipboardEventPollMs < 250L) return
-        lastClipboardEventPollMs = now
-        syncGlobalClipboard(requireTimestampChange = true)
     }
 
     internal fun getAccessibilityWindowManager(): android.view.WindowManager? {

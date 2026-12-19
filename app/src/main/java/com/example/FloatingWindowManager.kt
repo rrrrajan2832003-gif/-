@@ -18,6 +18,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
@@ -464,6 +465,7 @@ class FloatingWindowManager(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            applyOverlaySystemBarFlags(this)
             setTitle("SmartDotWindow_$windowId")
         }
 
@@ -822,9 +824,18 @@ class FloatingWindowManager(
         managedRef = managed
 
         var lastImeVisible = false
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) ||
-                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) || imeBottom > 0
+            val desiredBottomPadding = if (managed.isMaximized && imeVisible) {
+                (imeBottom - navBottom).coerceAtLeast(0)
+            } else {
+                0
+            }
+            if (v.paddingBottom != desiredBottomPadding) {
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, desiredBottomPadding)
+            }
             if (imeVisible != lastImeVisible) {
                 lastImeVisible = imeVisible
                 root.post {
@@ -1099,14 +1110,30 @@ class FloatingWindowManager(
         return true
     }
 
+    private fun applyOverlaySystemBarFlags(lp: WindowManager.LayoutParams) {
+        lp.flags = lp.flags and
+            WindowManager.LayoutParams.FLAG_FULLSCREEN.inv() and
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            lp.fitInsetsTypes = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+        }
+    }
+
     fun ensureInputFocusFlags(managed: ManagedWindow) {
         val lp = managed.layoutParams
-        val updatedFlags = (lp.flags and
+        val prevFlags = lp.flags
+        val prevSoftInput = lp.softInputMode
+        val prevFitTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) lp.fitInsetsTypes else 0
+        lp.flags = (lp.flags and
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
-            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv()) or
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv() and
+            WindowManager.LayoutParams.FLAG_FULLSCREEN.inv() and
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()) or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        if (lp.flags != updatedFlags) {
-            lp.flags = updatedFlags
+        applyOverlaySystemBarFlags(lp)
+        val fitChanged = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && lp.fitInsetsTypes != prevFitTypes
+        if (lp.flags != prevFlags || lp.softInputMode != prevSoftInput || fitChanged) {
             runCatching { resolveOwnerWm(managed).updateViewLayout(managed.rootView, lp) }
         }
     }
@@ -1218,7 +1245,16 @@ class FloatingWindowManager(
             lp.width = managed.savedBounds.width
             lp.height = managed.savedBounds.height
             managed.isMaximized = false
+            if (managed.rootView.paddingBottom != 0) {
+                managed.rootView.setPadding(
+                    managed.rootView.paddingLeft,
+                    managed.rootView.paddingTop,
+                    managed.rootView.paddingRight,
+                    0
+                )
+            }
         }
+        applyOverlaySystemBarFlags(lp)
         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
         onWindowOrderChanged?.invoke()
     }
@@ -1254,7 +1290,16 @@ class FloatingWindowManager(
             lp.width = managed.savedBounds.width
             lp.height = managed.savedBounds.height
             managed.isMaximized = false
+            if (managed.rootView.paddingBottom != 0) {
+                managed.rootView.setPadding(
+                    managed.rootView.paddingLeft,
+                    managed.rootView.paddingTop,
+                    managed.rootView.paddingRight,
+                    0
+                )
+            }
         }
+        applyOverlaySystemBarFlags(lp)
         updateWindowLayoutIfChanged(managed, minDeltaPx = 0)
         onWindowOrderChanged?.invoke()
     }

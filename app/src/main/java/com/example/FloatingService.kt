@@ -809,6 +809,12 @@ class FloatingService : Service() {
                 runCatching { (sidebarViewOwnerWm ?: windowManager).removeView(sb) }
                 isSidebarViewAdded = false
                 sp.type = targetType
+                val (sw, sh) = getCurrentScreenBoundsPx()
+                val navEx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(sh / 8)
+                val edge = resolveEffectiveSidebarEdge()
+                val touchW = sp.width.coerceAtLeast(1)
+                val handleH = activeSidebarHeightPx.takeIf { it > 0 } ?: sp.height.coerceAtLeast(1)
+                applyStrictSidebarEdgeBounds(sp, edge, sw, sh, touchW, handleH, navEx)
                 runCatching {
                     sb.setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     targetWm.addView(sb, sp)
@@ -1182,14 +1188,6 @@ class FloatingService : Service() {
         if (isShieldHidden) return
         isPopupAlignedToEdge = alignToEdge
         Log.i("FloatingService", "Popup opened.")
-        if (::clipboardManager.isInitialized) {
-            ClipboardSyncHelper.captureIfNew(
-                context = this,
-                clipboardManager = clipboardManager,
-                scope = serviceScope,
-                requireTimestampChange = true
-            )
-        }
 
         hideFloatingMenu()
         popupSessionJob = Job(serviceScope.coroutineContext[Job])
@@ -2059,6 +2057,12 @@ class FloatingService : Service() {
         if (sbView != null && sbParams != null && (isSidebarViewAdded || sbView.isAttachedToWindow)) {
             val sbWm = sidebarViewOwnerWm ?: windowManager
             if (sbWm === windowManager) {
+                val (sw, sh) = getCurrentScreenBoundsPx()
+                val navEx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(sh / 8)
+                val edge = resolveEffectiveSidebarEdge()
+                val touchW = sbParams.width.coerceAtLeast(1)
+                val handleH = activeSidebarHeightPx.takeIf { it > 0 } ?: sbParams.height.coerceAtLeast(1)
+                applyStrictSidebarEdgeBounds(sbParams, edge, sw, sh, touchW, handleH, navEx)
                 runCatching {
                     sbWm.removeView(sbView)
                     sbWm.addView(sbView, sbParams)
@@ -2312,6 +2316,12 @@ class FloatingService : Service() {
                 if (sb != null && sp != null) {
                     if (!isSidebarViewAdded && !sb.isAttachedToWindow) {
                         sp.type = targetOverlayType
+                        val (sw, sh) = getCurrentScreenBoundsPx()
+                        val navEx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(sh / 8)
+                        val edge = resolveEffectiveSidebarEdge()
+                        val touchW = sp.width.coerceAtLeast(1)
+                        val handleH = activeSidebarHeightPx.takeIf { it > 0 } ?: sp.height.coerceAtLeast(1)
+                        applyStrictSidebarEdgeBounds(sp, edge, sw, sh, touchW, handleH, navEx)
                         runCatching {
                             sb.setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             targetWm.addView(sb, sp)
@@ -2360,13 +2370,23 @@ class FloatingService : Service() {
         val sb = sidebarView ?: return
         val sp = sidebarParams ?: return
         if (sidebarEnabled) {
-            val screenHeight = getCurrentScreenBoundsPx().second
+            val (screenWidth, screenHeight) = getCurrentScreenBoundsPx()
             val navExclusionPx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(screenHeight / 8)
             val handleHeight = activeSidebarHeightPx.takeIf { it > 0 } ?: (130 * density).toInt()
             val yPercent = resolveSidebarVerticalPercent(prefs, screenHeight, handleHeight, navExclusionPx)
-            val prevY = sp.y
             val newY = computeSidebarY(yPercent, screenHeight, handleHeight, navExclusionPx)
+            val prevY = sp.y
             sp.y = newY
+            val edge = resolveEffectiveSidebarEdge()
+            val boundsChanged = applyStrictSidebarEdgeBounds(
+                sp = sp,
+                sidebarEdge = edge,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                touchWidthPx = sp.width.coerceAtLeast(1),
+                handleHeight = handleHeight,
+                navExclusionPx = navExclusionPx
+            ) || (newY != prevY)
             if (sidebarViewOwnerWm !== targetWm || sp.type != targetOverlayType) {
                 if (isSidebarViewAdded || sb.isAttachedToWindow) {
                     runCatching { (sidebarViewOwnerWm ?: windowManager).removeView(sb) }
@@ -2394,7 +2414,7 @@ class FloatingService : Service() {
                         }
                     }
                 }
-            } else if (newY != prevY) {
+            } else if (boundsChanged) {
                 runCatching { (sidebarViewOwnerWm ?: targetWm).updateViewLayout(sb, sp) }
             }
             if (sb.visibility != View.VISIBLE) {
@@ -5518,11 +5538,40 @@ class FloatingService : Service() {
     private fun resolveEffectiveSidebarEdge(
         expectedOrientation: Int = resources.configuration.orientation
     ): String {
-        return if (expectedOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-            "Left"
-        } else {
-            prefs.getString("sidebar_edge", "Right") ?: "Right"
+        if (expectedOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+            return "Left"
         }
+        val raw = prefs.getString("sidebar_edge", "Right")?.trim()
+        return if (raw.equals("Left", ignoreCase = true)) "Left" else "Right"
+    }
+
+    private fun applyStrictSidebarEdgeBounds(
+        sp: WindowManager.LayoutParams,
+        sidebarEdge: String,
+        screenWidth: Int,
+        screenHeight: Int,
+        touchWidthPx: Int,
+        handleHeight: Int,
+        navExclusionPx: Int
+    ): Boolean {
+        val normalizedEdge = if (sidebarEdge.equals("Left", ignoreCase = true)) "Left" else "Right"
+        val targetGravity = Gravity.TOP or Gravity.START
+        val clampedWidth = touchWidthPx.coerceAtLeast(1)
+        val targetX = if (normalizedEdge == "Left") 0 else (screenWidth - clampedWidth).coerceAtLeast(0)
+        val maxSafeSidebarY = (screenHeight - handleHeight - navExclusionPx).coerceAtLeast(0)
+        val targetY = sp.y.coerceIn(0, maxSafeSidebarY)
+        val targetFlags = sp.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
+
+        val changed = sp.gravity != targetGravity ||
+            sp.x != targetX ||
+            sp.y != targetY ||
+            sp.flags != targetFlags
+
+        sp.gravity = targetGravity
+        sp.x = targetX
+        sp.y = targetY
+        sp.flags = targetFlags
+        return changed
     }
 
     private fun setupSidebarWidget(
@@ -5550,7 +5599,7 @@ class FloatingService : Service() {
             return
         }
 
-        val screenHeight = getCurrentScreenBoundsPx(expectedOrientation).second
+        val (screenWidth, screenHeight) = getCurrentScreenBoundsPx(expectedOrientation)
         val navExclusionPx = (24f * density.coerceAtLeast(1f)).toInt().coerceAtMost(screenHeight / 8)
         // Touch zone stays ergonomic (25..45px) while the visible bar scales cleanly 3dp..16dp
         val touchWidthPx = EdgeGestureDetector.mapSidebarWidthDpToTouchPx(sidebarWidthDp)
@@ -5590,24 +5639,21 @@ class FloatingService : Service() {
         ) {
             val prevW = existingParams.width
             val prevH = existingParams.height
-            val prevGravity = existingParams.gravity
-            val prevX = existingParams.x
-            val prevY = existingParams.y
-            val newGravity = if (sidebarEdge == "Right") {
-                Gravity.TOP or Gravity.END
-            } else {
-                Gravity.TOP or Gravity.START
-            }
             existingParams.width = touchWidthPx
             existingParams.height = handleHeight
-            existingParams.gravity = newGravity
-            existingParams.x = 0
             existingParams.y = targetSidebarY
+            val boundsChanged = applyStrictSidebarEdgeBounds(
+                sp = existingParams,
+                sidebarEdge = sidebarEdge,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                touchWidthPx = touchWidthPx,
+                handleHeight = handleHeight,
+                navExclusionPx = navExclusionPx
+            )
             val layoutChanged = prevW != touchWidthPx ||
                 prevH != handleHeight ||
-                prevGravity != newGravity ||
-                prevX != 0 ||
-                prevY != targetSidebarY
+                boundsChanged
 
             val pillLp = (existingPill.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(visualPillWidthPx, FrameLayout.LayoutParams.MATCH_PARENT, pillGravity)
@@ -5664,18 +5710,20 @@ class FloatingService : Service() {
             targetOverlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = if (sidebarEdge == "Right") {
-                Gravity.TOP or Gravity.END
-            } else {
-                Gravity.TOP or Gravity.START
-            }
             y = targetSidebarY
-            x = 0
+            applyStrictSidebarEdgeBounds(
+                sp = this,
+                sidebarEdge = sidebarEdge,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                touchWidthPx = touchWidthPx,
+                handleHeight = handleHeight,
+                navExclusionPx = navExclusionPx
+            )
             setTitle("SmartDotEdgeSidebar")
         }
 

@@ -711,13 +711,17 @@ class ImageRegionTranslateOverlay(
         val targetX = selectionBounds.left.coerceIn(minX, maxX)
         val aboveY = selectionBounds.top - popupH - anchorGap
         val belowY = selectionBounds.bottom + anchorGap
-        val targetY = when {
-            aboveY >= minY -> aboveY.coerceAtMost(maxY)
-            belowY <= maxY -> belowY.coerceAtLeast(minY)
-            else -> {
-                val spaceAbove = selectionBounds.top - minY
-                val spaceBelow = (vp.screenH - vp.bottomMargin) - selectionBounds.bottom
-                (if (spaceBelow >= spaceAbove) belowY else aboveY).coerceIn(minY, maxY)
+        val targetY = if (selectionBounds.centerY() > vp.screenH / 2) {
+            minY.coerceIn(minY, maxY)
+        } else {
+            when {
+                aboveY >= minY -> aboveY.coerceAtMost(maxY)
+                belowY <= maxY -> belowY.coerceAtLeast(minY)
+                else -> {
+                    val spaceAbove = selectionBounds.top - minY
+                    val spaceBelow = (vp.screenH - vp.bottomMargin) - selectionBounds.bottom
+                    (if (spaceBelow >= spaceAbove) belowY else aboveY).coerceIn(minY, maxY)
+                }
             }
         }
         return targetX to targetY
