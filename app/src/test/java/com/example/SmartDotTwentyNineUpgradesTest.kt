@@ -1429,28 +1429,64 @@ class SmartDotTwentyNineUpgradesTest {
             assertTrue(aiWv.isLongClickable)
             assertTrue(aiWv.isHapticFeedbackEnabled)
 
-            // Maximize and verify system bars remain visible (no FLAG_FULLSCREEN, no FLAG_LAYOUT_NO_LIMITS, ADJUST_RESIZE, fitInsetsTypes)
+            // Maximize and verify system bars remain visible (no FLAG_FULLSCREEN, no FLAG_LAYOUT_IN_SCREEN, no FLAG_LAYOUT_NO_LIMITS, ADJUST_NOTHING, fitInsetsTypes)
             aiWin.layoutParams.flags = aiWin.layoutParams.flags or
                 WindowManager.LayoutParams.FLAG_FULLSCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             @Suppress("DEPRECATION")
             aiWin.rootView.systemUiVisibility = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE
             fwm.toggleMaximize(aiWin)
             assertTrue(aiWin.isMaximized)
             assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
             assertEquals(0, aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            assertTrue((aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0)
+            assertTrue((aiWin.layoutParams.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0)
             @Suppress("DEPRECATION")
             assertEquals(0, aiWin.rootView.systemUiVisibility and (View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE))
-            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, aiWin.layoutParams.softInputMode)
+            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING, aiWin.layoutParams.softInputMode)
             assertEquals(
                 android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars(),
                 aiWin.layoutParams.fitInsetsTypes
             )
             val screenH = appContext.resources.displayMetrics.heightPixels
-            val fullAvailH = fwm.computeAvailableVisibleFrameHeightPx(aiWin, imeVisible = false, imeBottomOverride = 0, navBottomOverride = 120)
-            val kbAvailH = fwm.computeAvailableVisibleFrameHeightPx(aiWin, imeVisible = true, imeBottomOverride = 650, navBottomOverride = 120)
-            assertTrue("Keyboard height clamp ($kbAvailH) must stop strictly above keyboard and nav bar (< $fullAvailH)", kbAvailH < fullAvailH)
-            assertTrue("Window bottom must stay above keyboard", aiWin.layoutParams.y + kbAvailH <= screenH - 650)
+            val sysInsets = fwm.getSystemBarInsets(aiWin.rootView)
+            assertEquals(sysInsets.top, aiWin.layoutParams.y)
+            assertEquals((screenH - sysInsets.top - sysInsets.bottom).coerceAtLeast(320), aiWin.layoutParams.height)
+            assertTrue("Window bottom must sit strictly at or above nav bar", aiWin.layoutParams.y + aiWin.layoutParams.height <= screenH - sysInsets.bottom)
+
+            // Verify ZERO WindowManager.updateViewLayout calls during keyboard open/close (uses internal contentHost padding)
+            var imeUpdateCount = 0
+            val countingWm = java.lang.reflect.Proxy.newProxyInstance(
+                WindowManager::class.java.classLoader,
+                arrayOf(WindowManager::class.java)
+            ) { _, method, args ->
+                if (method.name == "updateViewLayout") {
+                    imeUpdateCount++
+                }
+                if (args == null) method.invoke(wm) else method.invoke(wm, *args)
+            } as WindowManager
+            val prevOwner = aiWin.ownerWindowManager
+            aiWin.ownerWindowManager = countingWm
+            val lockedY = aiWin.layoutParams.y
+            val lockedH = aiWin.layoutParams.height
+            try {
+                aiWin.cachedImeBottomPx = 650
+                fwm.handleKeyboardVisibilityChanged(aiWin, imeVisible = true)
+                assertEquals("Opening keyboard must NEVER call updateViewLayout", 0, imeUpdateCount)
+                assertEquals(lockedY, aiWin.layoutParams.y)
+                assertEquals(lockedH, aiWin.layoutParams.height)
+                assertTrue("Internal contentHost bottom padding must clear keyboard", aiWin.contentHost.paddingBottom > 0)
+
+                fwm.handleKeyboardVisibilityChanged(aiWin, imeVisible = false)
+                assertEquals("Closing keyboard must NEVER call updateViewLayout", 0, imeUpdateCount)
+                assertEquals(lockedY, aiWin.layoutParams.y)
+                assertEquals(lockedH, aiWin.layoutParams.height)
+                assertEquals("Internal contentHost bottom padding must reset when keyboard closes", 0, aiWin.contentHost.paddingBottom)
+            } finally {
+                aiWin.ownerWindowManager = prevOwner
+            }
         } finally {
             fwm.closeAllWindows()
         }

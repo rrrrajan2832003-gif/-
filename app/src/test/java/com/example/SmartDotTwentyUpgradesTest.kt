@@ -696,11 +696,11 @@ class SmartDotTwentyUpgradesTest {
                 .apply { isAccessible = true }
 
             handleImeMethod.invoke(fwm, browserWin, true)
-            assertTrue("Unmaximized window shifts once on keyboard open", browserWin.isKeyboardShifted)
-            assertTrue("Window moved near top", browserWin.layoutParams.y < originalY)
+            assertFalse("Unmaximized window must never mutate WindowManager layout params on keyboard open", browserWin.isKeyboardShifted)
+            assertEquals("Unmaximized window Y stays locked (zero jitter)", originalY, browserWin.layoutParams.y)
             handleImeMethod.invoke(fwm, browserWin, false)
             assertFalse(browserWin.isKeyboardShifted)
-            assertEquals("Original Y restored on keyboard close", originalY, browserWin.layoutParams.y)
+            assertEquals("Original Y remains locked on keyboard close", originalY, browserWin.layoutParams.y)
 
             // Maximized: layoutParams.y & height remain locked (zero jitter!)
             fwm.toggleFullscreen(browserWin)
