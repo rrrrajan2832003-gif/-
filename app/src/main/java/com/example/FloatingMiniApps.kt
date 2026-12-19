@@ -40,6 +40,7 @@ import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -1137,15 +1138,15 @@ object FloatingMiniApps {
                         runCatching { CookieManager.getInstance().flush() }
                     }
 
-                    @Deprecated("Deprecated in Java")
                     override fun onReceivedError(
                         view: WebView?,
-                        errorCode: Int,
-                        description: String?,
-                        failingUrl: String?
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
                     ) {
-                        super.onReceivedError(view, errorCode, description, failingUrl)
-                        view?.settings?.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                        super.onReceivedError(view, request, error)
+                        if (request?.isForMainFrame != false) {
+                            view?.settings?.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                        }
                     }
                 }
                 loadUrl("https://web.whatsapp.com")
@@ -3102,15 +3103,13 @@ object FloatingMiniApps {
                         }
                     }
 
-                    @Deprecated("Deprecated in Java")
                     override fun onReceivedError(
                         view: WebView?,
-                        errorCode: Int,
-                        description: String?,
-                        failingUrl: String?
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
                     ) {
-                        super.onReceivedError(view, errorCode, description, failingUrl)
-                        if (isWhatsApp) {
+                        super.onReceivedError(view, request, error)
+                        if (isWhatsApp && request?.isForMainFrame != false) {
                             view?.settings?.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
                         }
                     }
